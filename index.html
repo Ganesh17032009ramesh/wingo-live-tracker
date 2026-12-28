@@ -1,0 +1,982 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>WinGo Live Tracker — 25 Models &amp; Auto #1</title>
+<style>
+  :root {
+    --bg: #070c18;
+    --card: #11182c;
+    --card-2: #18223d;
+    --border: rgba(148, 163, 184, 0.16);
+    --text: #eef2ff;
+    --muted: #94a3b8;
+    --green: #10b981;
+    --green-soft: rgba(16, 185, 129, 0.16);
+    --red: #f43f5e;
+    --red-soft: rgba(244, 63, 94, 0.16);
+    --violet: #a855f7;
+    --big: #f59e0b;
+    --big-soft: rgba(245, 158, 11, 0.2);
+    --small: #38bdf8;
+    --small-soft: rgba(56, 189, 248, 0.2);
+    --accent: #6366f1;
+    --radius: 18px;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: radial-gradient(circle at top center, #1b2750 0%, var(--bg) 55%);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    min-height: 100vh;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .app { max-width: 560px; margin: 0 auto; padding: 12px 12px 86px; }
+
+  header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 11px; }
+  .brand { display: flex; align-items: center; gap: 9px; }
+  .logo {
+    width: 36px; height: 36px; border-radius: 12px;
+    background: linear-gradient(135deg, #10b981, #6366f1 55%, #f43f5e);
+    display: grid; place-items: center; font-weight: 900; font-size: 13px;
+    box-shadow: 0 6px 18px rgba(99, 102, 241, 0.35);
+  }
+  h1 { margin: 0; font-size: 16.5px; letter-spacing: -0.02em; }
+  .sub { margin: 1px 0 0; font-size: 11px; color: var(--muted); }
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
+    border-radius: 999px; font-size: 11px; font-weight: 700;
+    border: 1px solid var(--border); background: var(--card); color: #cbd5e1; cursor: pointer;
+  }
+  .status-pill.live { background: var(--green-soft); border-color: rgba(16,185,129,0.4); color: #6ee7b7; }
+  .status-pill.err { background: var(--red-soft); border-color: rgba(244,63,94,0.4); color: #fda4af; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #64748b; display: inline-block; flex-shrink: 0; }
+  .dot.green { background: var(--green); box-shadow: 0 0 7px rgba(16,185,129,0.8); }
+  .dot.red { background: var(--red); }
+  .dot.violet { background: var(--violet); }
+  .status-pill.live .dot { background: var(--green); animation: pulse 1.6s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1;} 50%{opacity:0.4;} }
+
+  .period-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
+  .ptab {
+    border: 1.5px solid var(--border); background: rgba(17,24,44,0.9); color: var(--text);
+    border-radius: 14px; padding: 8px 4px; text-align: center; cursor: pointer;
+  }
+  .ptab.active { border-color: var(--accent); background: linear-gradient(180deg, rgba(99,102,241,0.28), rgba(17,24,44,0.95)); box-shadow: 0 4px 14px rgba(99,102,241,0.28); }
+  .ptab .pn { font-size: 13px; font-weight: 800; display: block; }
+  .ptab .pt { font-family: ui-monospace, monospace; font-size: 11px; color: var(--muted); display: block; margin-top: 2px; }
+  .ptab .pt.urgent { color: #fb7185; font-weight: 800; }
+  .ptab .pg { font-size: 9.5px; font-weight: 800; margin-top: 3px; display: inline-block; padding: 1px 6px; border-radius: 999px; }
+  .ptab .pg.big { background: var(--big-soft); color: #fcd34d; }
+  .ptab .pg.small { background: var(--small-soft); color: #7dd3fc; }
+
+  .card {
+    background: linear-gradient(180deg, rgba(24,34,61,0.94), rgba(13,20,38,0.97));
+    border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 15px; margin-bottom: 12px; box-shadow: 0 12px 30px rgba(0,0,0,0.28);
+  }
+  .card-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; font-size: 13px; font-weight: 700; color: #dbeafe; }
+  .card-h small { color: var(--muted); font-weight: 500; font-size: 11px; }
+
+  .hero-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+  .period-lbl { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .period-val { font-family: ui-monospace, monospace; font-size: 15.5px; font-weight: 800; margin-top: 2px; }
+  .timer-pill { font-family: ui-monospace, monospace; font-size: 23px; font-weight: 900; padding: 5px 12px; border-radius: 12px; background: rgba(7,12,24,0.72); border: 1px solid var(--border); }
+  .timer-pill.urgent { color: #fb7185; border-color: rgba(244,63,94,0.45); }
+
+  .progress { height: 6px; background: rgba(148,163,184,0.16); border-radius: 999px; overflow: hidden; margin-bottom: 14px; }
+  .progress > div { height: 100%; background: linear-gradient(90deg, #10b981, #6366f1); transition: width 0.25s linear; }
+  .progress > div.urgent { background: linear-gradient(90deg, #f59e0b, #f43f5e); }
+
+  .call-banner { border-radius: 16px; padding: 18px 14px; text-align: center; border: 1.5px solid var(--border); background: rgba(7,12,24,0.68); margin-bottom: 12px; }
+  .call-banner.big { border-color: rgba(245,158,11,0.6); background: linear-gradient(160deg, rgba(245,158,11,0.24), rgba(7,12,24,0.78)); }
+  .call-banner.small { border-color: rgba(56,189,248,0.6); background: linear-gradient(160deg, rgba(56,189,248,0.24), rgba(7,12,24,0.78)); }
+  .call-k { font-size: 11px; color: #cbd5e1; text-transform: uppercase; letter-spacing: 0.08em; }
+  .call-v { font-size: 42px; font-weight: 900; letter-spacing: 0.04em; line-height: 1.05; margin: 4px 0; }
+  .call-banner.big .call-v { color: #fcd34d; }
+  .call-banner.small .call-v { color: #7dd3fc; }
+  .call-sub { font-size: 12px; color: #e2e8f0; display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+
+  .consensus-wrap { margin-bottom: 10px; }
+  .cons-top { display: flex; justify-content: space-between; font-size: 11.5px; margin-bottom: 5px; font-weight: 600; }
+  .cons-bar { height: 10px; border-radius: 999px; background: var(--small-soft); overflow: hidden; display: flex; border: 1px solid var(--border); }
+  .cons-big { background: linear-gradient(90deg, #f59e0b, #fbbf24); height: 100%; transition: width 0.3s; }
+  .cons-small { background: linear-gradient(90deg, #0ea5e9, #38bdf8); height: 100%; transition: width 0.3s; }
+
+  .tier-badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+  .tier-strong { background: var(--green-soft); color: #6ee7b7; }
+  .tier-mod { background: var(--big-soft); color: #fcd34d; }
+  .tier-split { background: rgba(148,163,184,0.18); color: #cbd5e1; }
+
+  .tip-box { font-size: 11.5px; color: #cbd5e1; line-height: 1.4; background: rgba(7,12,24,0.52); border: 1px solid var(--border); border-radius: 12px; padding: 9px 11px; }
+
+  .score-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; margin-bottom: 10px; }
+  .sbox { background: rgba(7,12,24,0.58); border: 1px solid var(--border); border-radius: 12px; padding: 9px 4px; text-align: center; }
+  .sbox .l { font-size: 10px; color: var(--muted); }
+  .sbox .v { font-size: 19px; font-weight: 800; margin-top: 2px; }
+  .sbox .s { font-size: 9.5px; color: var(--muted); }
+  .green-t { color: #6ee7b7; }
+  .red-t { color: #fda4af; }
+
+  .dot-strip { display: flex; align-items: center; gap: 6px; justify-content: center; flex-wrap: wrap; padding: 6px 0 2px; }
+  .res-dot { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 800; }
+  .res-dot.h { background: var(--green-soft); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.45); }
+  .res-dot.m { background: var(--red-soft); color: #fda4af; border: 1px solid rgba(244,63,94,0.45); }
+  .mini-dots { display: inline-flex; gap: 2.5px; }
+  .md { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+  .md.h { background: var(--green); }
+  .md.m { background: var(--red); }
+
+  .balls { display: flex; gap: 7px; overflow-x: auto; padding-bottom: 4px; justify-content: space-between; }
+  .ball-col { flex: 1; min-width: 44px; background: rgba(7,12,24,0.62); border: 1px solid var(--border); border-radius: 12px; padding: 7px 4px; text-align: center; }
+  .num { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; font-size: 12.5px; font-weight: 800; color: #fff; }
+  .num-sm { width: 22px; height: 22px; font-size: 11px; }
+  .d-green { background: linear-gradient(145deg, #10b981, #047857); }
+  .d-red { background: linear-gradient(145deg, #f43f5e, #be123c); }
+  .d-0 { background: linear-gradient(135deg, #f43f5e 48%, #9333ea 52%); }
+  .d-5 { background: linear-gradient(135deg, #10b981 48%, #9333ea 52%); }
+  .ball-lbl { font-size: 10px; font-weight: 700; margin-top: 3px; }
+  .ball-lbl.b { color: #fcd34d; }
+  .ball-lbl.s { color: #7dd3fc; }
+  .ball-p { font-family: ui-monospace, monospace; font-size: 9px; color: var(--muted); }
+
+  .chip { display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700; }
+  .chip-big { background: var(--big-soft); color: #fcd34d; }
+  .chip-small { background: var(--small-soft); color: #7dd3fc; }
+  .chip-hit { background: var(--green-soft); color: #6ee7b7; }
+  .chip-miss { background: var(--red-soft); color: #fda4af; }
+  .chip-pend { background: rgba(148,163,184,0.16); color: #cbd5e1; }
+  .chip-base { background: rgba(168,85,247,0.2); color: #e9d5ff; font-size: 9px; padding: 1px 5px; margin-left: 4px; }
+
+  .model-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px; border-radius: 13px; background: rgba(7,12,24,0.5); border: 1px solid var(--border); margin-bottom: 7px; cursor: pointer; }
+  .model-row.active { border-color: var(--accent); background: rgba(99,102,241,0.16); }
+  .mr-left { min-width: 0; flex: 1; }
+  .mr-name { font-size: 13px; font-weight: 800; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .mr-desc { font-size: 10.5px; color: var(--muted); margin-top: 2px; line-height: 1.25; }
+  .mr-right { text-align: right; flex-shrink: 0; }
+  .mr-pct { font-size: 15px; font-weight: 800; }
+  .mr-hm { font-size: 10px; color: var(--muted); }
+
+  .filter-row { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; align-items: center; }
+  .fpill { border: 1px solid var(--border); background: rgba(7,12,24,0.6); color: #cbd5e1; border-radius: 999px; padding: 5px 11px; font-size: 11px; font-weight: 700; cursor: pointer; }
+  .fpill.active { background: var(--accent); border-color: transparent; color: #fff; }
+  .tw { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  th, td { padding: 7px 4px; border-bottom: 1px solid rgba(148,163,184,0.12); text-align: left; white-space: nowrap; }
+  th:last-child, td:last-child { text-align: right; }
+  th { font-size: 9.5px; text-transform: uppercase; color: var(--muted); }
+  .mono { font-family: ui-monospace, monospace; font-size: 10.5px; }
+
+  .freq { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; align-items: end; height: 74px; padding-top: 8px; }
+  .fc { display: flex; flex-direction: column; align-items: center; height: 100%; justify-content: flex-end; gap: 2px; }
+  .fc .n { font-size: 9px; color: var(--muted); }
+  .fc .bar { width: 100%; min-height: 3px; border-radius: 4px 4px 2px 2px; }
+  .fc .d { font-size: 10.5px; font-weight: 700; }
+
+  .btn { border: 1px solid var(--border); background: var(--card-2); color: var(--text); border-radius: 10px; padding: 6px 11px; font-size: 11.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+  .btn-danger { color: #fda4af; border-color: rgba(244,63,94,0.4); background: rgba(244,63,94,0.12); }
+
+  nav.tabs {
+    position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%);
+    width: calc(100% - 20px); max-width: 536px;
+    background: rgba(16, 23, 42, 0.96); backdrop-filter: blur(12px);
+    border: 1px solid rgba(148,163,184,0.24); border-radius: 18px;
+    display: grid; grid-template-columns: repeat(3, 1fr); padding: 5px; gap: 4px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.55); z-index: 50;
+  }
+  .tab-btn { border: 0; background: transparent; color: var(--muted); padding: 8px 4px; border-radius: 13px; font-size: 11.5px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 5px; }
+  .tab-btn.active { background: var(--accent); color: #fff; box-shadow: 0 4px 12px rgba(99,102,241,0.35); }
+  .page { display: none; }
+  .page.active { display: block; }
+
+  .confirm-bar { display: none; margin-top: 9px; padding: 8px 10px; border-radius: 11px; background: rgba(244,63,94,0.12); border: 1px solid rgba(244,63,94,0.35); font-size: 11.5px; color: #fda4af; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .confirm-bar.open { display: flex; }
+
+  .toast { position: fixed; left: 50%; top: 14px; transform: translateX(-50%) translateY(-20px); background: #1e293b; color: #f8fafc; border: 1px solid rgba(148,163,184,0.38); padding: 8px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 700; opacity: 0; pointer-events: none; transition: 0.22s; z-index: 99; box-shadow: 0 10px 26px rgba(0,0,0,0.45); }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .toast.hit { border-color: rgba(16,185,129,0.7); color: #6ee7b7; }
+  .toast.miss { border-color: rgba(244,63,94,0.7); color: #fda4af; }
+</style>
+</head>
+<body>
+<div class="toast" id="toast"></div>
+
+<div class="app">
+  <header>
+    <div class="brand">
+      <div class="logo">WG</div>
+      <div>
+        <h1>WinGo Live Tracker</h1>
+        <p class="sub">25 models · Auto #1 · live ar-lottery01 feed</p>
+      </div>
+    </div>
+    <button type="button" class="status-pill" id="srvPill"><span class="dot"></span><span id="srvTxt">Connecting…</span></button>
+  </header>
+
+  <div class="period-tabs" id="periodTabs"></div>
+
+  <!-- TAB 1: PREDICT -->
+  <main class="page active" id="page-predict">
+    <section class="card">
+      <div class="hero-top">
+        <div>
+          <div class="period-lbl" id="heroLbl">WinGo 30S · Next Period</div>
+          <div class="period-val" id="curPeriod">—</div>
+        </div>
+        <div class="timer-pill" id="timer">--:--</div>
+      </div>
+      <div class="progress"><div id="pFill" style="width:100%"></div></div>
+
+      <div class="call-banner" id="callBanner">
+        <div class="call-k" id="activeModelLbl">★ Auto #1 · Locked Pick</div>
+        <div class="call-v" id="callVal">—</div>
+        <div class="call-sub" id="callSub">Syncing live feed…</div>
+      </div>
+
+      <div class="consensus-wrap">
+        <div class="cons-top">
+          <span id="consLeft">Big — · Small —</span>
+          <span class="tier-badge tier-split" id="tierBadge">—</span>
+        </div>
+        <div class="cons-bar">
+          <div class="cons-big" id="consBigBar" style="width:50%"></div>
+          <div class="cons-small" id="consSmallBar" style="width:50%"></div>
+        </div>
+      </div>
+
+      <div class="tip-box" id="tipBox">Pulling live draws directly from <span class="mono">draw.ar-lottery01.com</span>…</div>
+    </section>
+
+    <section class="card">
+      <div class="card-h">
+        <span id="scoreTitle">Live Accuracy</span>
+        <small id="scoreSaved">0 draws saved</small>
+      </div>
+      <div class="score-grid">
+        <div class="sbox"><div class="l">Hits</div><div class="v green-t" id="kHit">0</div><div class="s" id="kPct">fresh start</div></div>
+        <div class="sbox"><div class="l">Misses</div><div class="v red-t" id="kMiss">0</div><div class="s" id="kTot">0 graded</div></div>
+        <div class="sbox"><div class="l">Today</div><div class="v" id="kToday">—</div><div class="s" id="kTodaySub">0/0</div></div>
+        <div class="sbox"><div class="l">Streak</div><div class="v" id="kStreak">0</div><div class="s" id="kBest">Best: 0</div></div>
+      </div>
+      <div style="text-align:center;font-size:10.5px;color:var(--muted);margin-bottom:2px;">Last 10 rounds (oldest → newest)</div>
+      <div class="dot-strip" id="last10Strip"></div>
+      <div id="lvlBox" style="margin-top:9px;padding:7px 9px;border-radius:10px;background:rgba(7,12,24,0.52);border:1px solid var(--border);font-size:10.5px;color:#cbd5e1;text-align:center;"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-h">
+        <span>Latest 6 Actual Draws</span>
+        <small>Live from feed</small>
+      </div>
+      <div class="balls" id="latestBalls"></div>
+    </section>
+  </main>
+
+  <!-- TAB 2: MODELS -->
+  <main class="page" id="page-models">
+    <section class="card">
+      <div class="card-h">
+        <span>All 25 Models (Tap to Select)</span>
+        <button type="button" class="btn" id="autoPickBtn" style="padding:4px 9px;font-size:10.5px;">★ Auto #1: ON</button>
+      </div>
+      <div style="font-size:11px;color:var(--muted);margin-bottom:10px;line-height:1.35;">
+        <strong>Auto #1</strong> follows the top non-random model by Wilson score (fairly balances Win % &amp; sample size). Compare every model against the <strong>Random</strong> baseline.
+      </div>
+      <div id="modelsList"></div>
+    </section>
+  </main>
+
+  <!-- TAB 3: HISTORY & TOOLS -->
+  <main class="page" id="page-history">
+    <section class="card">
+      <div class="card-h">
+        <span>Is It Predictable?</span>
+        <small id="diagSpan">—</small>
+      </div>
+      <div class="tip-box" id="diagBox">Need ≥12 draws for randomness test.</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;flex-wrap:wrap;gap:6px;">
+        <span style="font-size:11px;color:var(--muted);" id="freqSplit">—</span>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="btn" id="exportBtn">↓ Backup</button>
+          <button type="button" class="btn btn-danger" id="resetPredBtn">↺ Restart Predictions</button>
+        </div>
+      </div>
+      <div class="confirm-bar" id="confirmBar">
+        <span>Forget all saved predictions &amp; restart Hit/Miss from 0?</span>
+        <div style="display:flex;gap:6px;">
+          <button type="button" class="btn btn-danger" id="confirmYes">Yes, Restart</button>
+          <button type="button" class="btn" id="confirmNo">Cancel</button>
+        </div>
+      </div>
+      <div class="freq" id="freqBox"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-h">
+        <span id="histTitle">Graded History</span>
+        <small id="histCount">—</small>
+      </div>
+      <div class="filter-row">
+        <button type="button" class="fpill active" data-f="all">All</button>
+        <button type="button" class="fpill" data-f="hit">Hits Only</button>
+        <button type="button" class="fpill" data-f="miss">Misses Only</button>
+      </div>
+      <div class="tw">
+        <table>
+          <thead><tr><th>Period</th><th>No.</th><th>Actual</th><th>Pick</th><th>Result</th></tr></thead>
+          <tbody id="histBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</div>
+
+<nav class="tabs" aria-label="Navigation">
+  <button class="tab-btn active" data-tab="predict" type="button">🎯 Predict</button>
+  <button class="tab-btn" data-tab="models" type="button">🏆 Models (25)</button>
+  <button class="tab-btn" data-tab="history" type="button">📊 History</button>
+</nav>
+
+<script>
+(() => {
+  const GAMES = [
+    { id: "WinGo_30S", label: "30S", title: "WinGo 30S", periodMs: 30000, url: "https://draw.ar-lottery01.com/WinGo/WinGo_30S/GetHistoryIssuePage.json" },
+    { id: "WinGo_1M",  label: "1M",  title: "WinGo 1M",  periodMs: 60000, url: "https://draw.ar-lottery01.com/WinGo/WinGo_1M/GetHistoryIssuePage.json" },
+    { id: "WinGo_3M",  label: "3M",  title: "WinGo 3M",  periodMs: 180000, url: "https://draw.ar-lottery01.com/WinGo/WinGo_3M/GetHistoryIssuePage.json" },
+    { id: "WinGo_5M",  label: "5M",  title: "WinGo 5M",  periodMs: 300000, url: "https://draw.ar-lottery01.com/WinGo/WinGo_5M/GetHistoryIssuePage.json" },
+  ];
+
+  const BASE_MODELS = [
+    "markov1", "markov2", "markov3", "ngram", "digit2size",
+    "dragon", "mirror", "streak_flip", "sum_rule", "parity_oeo",
+    "chop_trend", "balance", "momentum", "logreg", "knn_seq", "knn_multi", "exp_smooth",
+    "exp_decay13", "maj3", "maj5",
+  ];
+
+  const ALL_MODELS = [
+    { id: "top5_vote",   name: "Top-5 Vote",  desc: "Weighted majority of top 5 live-performing models" },
+    { id: "auto_best",   name: "Auto Best",   desc: "Follows highest Wilson-score live model (excluding Random)" },
+    { id: "meta_hedge",  name: "Meta Hedge",  desc: "Self-weighting ensemble across all 20 base models" },
+    { id: "meta_bayes",  name: "Meta Bayes",  desc: "Bayesian averaging scored by rolling log-loss" },
+    { id: "knn_multi",   name: "kNN Multi",   desc: "Multi-scale kNN averaging windows 4, 6 & 8" },
+    { id: "knn_seq",     name: "kNN Pattern", desc: "Finds k=7 closest past 6-draw windows" },
+    { id: "exp_smooth",  name: "EMA Cross",   desc: "Fast vs slow exponential smoothing crossover" },
+    { id: "exp_decay13", name: "Decay 1.3x",  desc: "Last-15 draws weighted 1.3^(k-i)" },
+    { id: "maj3",        name: "Last-3 Maj",  desc: "Majority of last 3 draws" },
+    { id: "maj5",        name: "Last-5 Maj",  desc: "Majority of last 5 draws" },
+    { id: "logreg",      name: "ML LogReg",   desc: "Online L2 Logistic Regression (SGD on 12 features)" },
+    { id: "ngram",       name: "N-Gram",      desc: "Matches 5→4→3→2 step sequences" },
+    { id: "markov3",     name: "Markov-3",    desc: "3rd-order Big/Small transition" },
+    { id: "markov2",     name: "Markov-2",    desc: "2nd-order Big/Small transition" },
+    { id: "markov1",     name: "Markov-1",    desc: "1st-order Big/Small transition" },
+    { id: "digit2size",  name: "Digit→Size",  desc: "Previous digit 0–9 → next Big/Small" },
+    { id: "dragon",      name: "Dragon",      desc: "Rides active streaks (trend following)" },
+    { id: "mirror",      name: "Mirror",      desc: "Ping-pong alternation & symmetry detector" },
+    { id: "streak_flip", name: "Streak Flip", desc: "Flips opposite after long streaks" },
+    { id: "sum_rule",    name: "Sum Rule",    desc: "Last-3 digit sum threshold transition" },
+    { id: "parity_oeo",  name: "OEO Parity",  desc: "Odd/Even 2-step parity transition" },
+    { id: "chop_trend",  name: "Chop/Trend",  desc: "Adapts to alternation vs repeat regimes" },
+    { id: "balance",     name: "Balance",     desc: "Reversion across 12/36/120/all draws" },
+    { id: "momentum",    name: "Momentum",    desc: "Recent weighted Big/Small lean" },
+    { id: "random",      name: "Random",      desc: "Fair coin-flip baseline for honest comparison" },
+  ];
+  const MODEL_ORDER = ALL_MODELS.map((m) => m.id);
+  const STORAGE_KEY = "wingo_live_tracker_v3_fresh";
+  const MAX_DRAWS = 2500;
+
+  const getSize = (d) => (d >= 5 ? "Big" : "Small");
+  const getColor = (d) => (d % 2 === 1 ? "Green" : "Red");
+  const hasViolet = (d) => d === 0 || d === 5;
+  const dCls = (d) => (d === 0 ? "d-0" : d === 5 ? "d-5" : d % 2 === 1 ? "d-green" : "d-red");
+  const clampP = (p) => Math.max(0.18, Math.min(0.82, p));
+  const logit = (p) => Math.log(clampP(p) / (1 - clampP(p)));
+  const sigmoid = (x) => 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, x))));
+  const todayUtc = () => new Date().toISOString().slice(0, 10).replace(/-/g, "");
+  const shortP = (p, k = 5) => { const s = String(p || ""); return s.length > k ? "…" + s.slice(-k) : s; };
+  const fmtTime = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; };
+
+  function addPeriod(issue, delta) {
+    try { const s = String(issue).trim(); if (!/^\d+$/.test(s)) return s; return (BigInt(s) + BigInt(delta)).toString().padStart(s.length, "0"); }
+    catch { return issue; }
+  }
+  function hash32(str) {
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return h >>> 0;
+  }
+  function wilson(hits, total, z = 0.85) {
+    if (!total) return 0;
+    const p = hits / total, d = 1 + (z * z) / total;
+    const c = p + (z * z) / (2 * total);
+    const m = z * Math.sqrt((p * (1 - p) + (z * z) / (4 * total)) / total);
+    return (c - m) / d;
+  }
+
+  function computeBaseProbs(digits, sizes, ln, lrW) {
+    const lastD = digits[ln - 1], lastS = sizes[ln - 1];
+    const prev2 = ln >= 2 ? sizes[ln - 2] : -1;
+    const prev3 = ln >= 3 ? sizes[ln - 3] : -1;
+    let m1B = 0, m1S = 0, m2B = 0, m2S = 0, m3B = 0, m3S = 0, d2B = 0, d2S = 0;
+    let bigAll = 0, big12 = 0, big36 = 0, big120 = 0, wBig = 0, wTot = 0, switches = 0, switchDen = 0;
+    const momStart = Math.max(0, ln - 24), chopStart = Math.max(1, ln - 18);
+
+    for (let i = 0; i < ln; i++) {
+      const s = sizes[i];
+      bigAll += s;
+      if (i >= ln - 12) big12 += s;
+      if (i >= ln - 36) big36 += s;
+      if (i >= ln - 120) big120 += s;
+      if (i >= momStart) { const w = 1 + (i - momStart) / 12; wBig += s * w; wTot += w; }
+      if (i >= chopStart) { if (s !== sizes[i - 1]) switches++; switchDen++; }
+      if (i < ln - 1) {
+        const nxt = sizes[i + 1];
+        if (s === lastS) { if (nxt) m1B++; else m1S++; }
+        if (digits[i] === lastD) { if (nxt) d2B++; else d2S++; }
+        if (i >= 1 && prev2 !== -1 && sizes[i - 1] === prev2 && s === lastS) { if (nxt) m2B++; else m2S++; }
+        if (i >= 2 && prev3 !== -1 && sizes[i - 2] === prev3 && sizes[i - 1] === prev2 && s === lastS) { if (nxt) m3B++; else m3S++; }
+      }
+    }
+
+    let ngB = 0, ngS = 0, ngOk = false;
+    for (const L of [5, 4, 3, 2]) {
+      if (ln <= L) continue;
+      let wb = 0, ws = 0, hits = 0, lim = ln - L;
+      for (let i = 0; i < lim; i++) {
+        let eq = true;
+        for (let k = 0; k < L; k++) { if (sizes[i + k] !== sizes[ln - L + k]) { eq = false; break; } }
+        if (eq) { hits++; const rw = 0.5 + 0.5 * (i / Math.max(1, lim)); if (sizes[i + L]) wb += rw; else ws += rw; }
+      }
+      if (hits) { ngB = wb; ngS = ws; ngOk = true; break; }
+    }
+
+    let streak = 0;
+    for (let i = ln - 1; i >= 0 && sizes[i] === lastS; i--) streak++;
+    let altLen = 1;
+    for (let i = ln - 1; i >= 1 && sizes[i] !== sizes[i - 1]; i--) altLen++;
+    let mirrorT = 1 - lastS, mirrorStrong = altLen >= 3;
+    if (ln >= 4 && sizes[ln - 3] === sizes[ln - 2] && sizes[ln - 4] !== lastS) { mirrorT = sizes[ln - 4]; mirrorStrong = true; }
+    const pMirror = mirrorStrong ? (mirrorT ? 0.66 : 0.34) : (mirrorT ? 0.54 : 0.46);
+    const pDragon = lastS ? clampP(0.52 + Math.min(streak - 1, 4) * 0.065) : clampP(0.48 - Math.min(streak - 1, 4) * 0.065);
+    const pFlip = lastS ? clampP(0.47 - Math.max(0, streak - 1) * 0.08) : clampP(0.53 + Math.max(0, streak - 1) * 0.08);
+
+    let sumB = 0, sumS = 0;
+    const lastSumBin = ln >= 3 ? ((digits[ln - 1] + digits[ln - 2] + digits[ln - 3] >= 14) ? 1 : 0) : lastS;
+    for (let i = 2; i < ln - 1; i++) {
+      if (((digits[i] + digits[i - 1] + digits[i - 2] >= 14) ? 1 : 0) === lastSumBin) { if (sizes[i + 1]) sumB++; else sumS++; }
+    }
+    const p1 = lastD % 2, p2 = ln >= 2 ? digits[ln - 2] % 2 : -1;
+    let parB = 0, parS = 0;
+    for (let i = 1; i < ln - 1; i++) {
+      if (digits[i] % 2 === p1 && (p2 === -1 || digits[i - 1] % 2 === p2)) { if (sizes[i + 1]) parB++; else parS++; }
+    }
+    const swRate = switchDen >= 4 ? switches / switchDen : 0.5;
+    const pChop = lastS ? clampP(0.5 - (swRate - 0.5) * 0.6) : clampP(0.5 + (swRate - 0.5) * 0.6);
+    const r12 = big12 / Math.min(ln, 12), r36 = big36 / Math.min(ln, 36), r120 = big120 / Math.min(ln, 120), rAll = bigAll / ln;
+    const pBal = clampP(0.5 + (0.5 - (0.35 * r12 + 0.30 * r36 + 0.20 * r120 + 0.15 * rAll)) * 0.75);
+    const pMom = wTot ? clampP((wBig + 1.5) / (wTot + 3)) : 0.5;
+
+    const sat = (off) => (ln - off >= 0 ? (sizes[ln - off] ? 1 : -1) : 0);
+    const sum3 = ln >= 3 ? ((digits[ln - 1] + digits[ln - 2] + digits[ln - 3]) / 27 - 0.5) * 2 : 0;
+    const feats = [1, sat(1), sat(2), sat(3), sat(4), sat(5), (lastD - 4.5) / 4.5, p1 ? 1 : -1, Math.min(streak, 6) / 6 * (lastS ? 1 : -1), sum3, (swRate - 0.5) * 2, (r12 - 0.5) * 2];
+    const pLR = clampP(sigmoid(feats.reduce((a, x, j) => a + lrW[j] * x, 0)));
+
+    const knnCalc = (wk, kk) => {
+      if (ln <= wk + 4) return 0.5;
+      const lim = ln - wk, sc = Math.max(0, lim - 200), ds = [];
+      for (let i = sc; i < lim; i++) {
+        let sq = 0;
+        for (let j = 0; j < wk; j++) {
+          const dd = (digits[i + j] - digits[ln - wk + j]) / 9;
+          const dv = sizes[i + j] - sizes[ln - wk + j];
+          sq += dd * dd * 0.65 + dv * dv * 1.35;
+        }
+        ds.push([sq, sizes[i + wk]]);
+      }
+      ds.sort((a, b) => a[0] - b[0]);
+      let wb = 0, ws = 0;
+      for (const [sq, ns] of ds.slice(0, kk)) { const w = 1 / (0.2 + sq); if (ns) wb += w; else ws += w; }
+      return clampP((wb + 1) / (wb + ws + 2));
+    };
+    const pKnn = knnCalc(6, 7);
+    const pKnnMulti = clampP((knnCalc(4, 5) + knnCalc(6, 9) + knnCalc(8, 13)) / 3);
+
+    let ef = 0.5, es = 0.5;
+    for (let i = Math.max(0, ln - 60); i < ln; i++) { ef = 0.30 * sizes[i] + 0.70 * ef; es = 0.09 * sizes[i] + 0.91 * es; }
+    const pEma = clampP(0.5 + (ef - es) * 0.85);
+
+    const lb = Math.min(15, ln);
+    let d13B = 0, d13S = 0;
+    for (let idx = 0; idx < lb; idx++) { const w = Math.pow(1.3, lb - idx); if (sizes[ln - 1 - idx]) d13B += w; else d13S += w; }
+    const l3 = sizes.slice(Math.max(0, ln - 3), ln), l5 = sizes.slice(Math.max(0, ln - 5), ln);
+
+    return {
+      feats,
+      probs: {
+        markov1: clampP((m1B + 1.5) / (m1B + m1S + 3)),
+        markov2: clampP((m2B + 1.5) / (m2B + m2S + 3)),
+        markov3: clampP((m3B + 1.5) / (m3B + m3S + 3)),
+        ngram: ngOk ? clampP((ngB + 1.2) / (ngB + ngS + 2.4)) : 0.5,
+        digit2size: clampP((d2B + 1.5) / (d2B + d2S + 3)),
+        dragon: pDragon, mirror: pMirror, streak_flip: pFlip,
+        sum_rule: clampP((sumB + 1.5) / (sumB + sumS + 3)),
+        parity_oeo: clampP((parB + 1.5) / (parB + parS + 3)),
+        chop_trend: pChop, balance: pBal, momentum: pMom,
+        logreg: pLR, knn_seq: pKnn, knn_multi: pKnnMulti, exp_smooth: pEma,
+        exp_decay13: d13B + d13S ? clampP(d13B / (d13B + d13S)) : 0.5,
+        maj3: l3.length ? clampP((l3.reduce((a, b) => a + b, 0) + 1) / (l3.length + 2)) : 0.5,
+        maj5: l5.length ? clampP((l5.reduce((a, b) => a + b, 0) + 1) / (l5.length + 2)) : 0.5,
+      }
+    };
+  }
+
+  function pickColorDigit(digits, sizeChoice, issue) {
+    const n = digits.length;
+    if (!n) return ["Green", 5];
+    const lastD = digits[n - 1], lastC = getColor(lastD);
+    let ga = 0, ra = 0, gt = 0, rt = 0;
+    const freq = Array(10).fill(0), dn = Array(10).fill(0);
+    for (let i = 0; i < n; i++) {
+      freq[digits[i]]++;
+      if (i >= n - 30) { if (getColor(digits[i]) === "Green") gt++; else rt++; }
+      if (i < n - 1) {
+        if (getColor(digits[i]) === lastC) { if (getColor(digits[i + 1]) === "Green") ga++; else ra++; }
+        if (digits[i] === lastD) dn[digits[i + 1]]++;
+      }
+    }
+    const pG = 0.55 * ((ga + 1.5) / (ga + ra + 3)) + 0.45 * ((rt + 1.5) / (gt + rt + 3));
+    const col = pG >= 0.5 ? "Green" : "Red";
+    const maxF = Math.max(...freq, 1), seed = hash32(`${issue}:${n}`);
+    const ranked = Array(10).fill(0).map((_, d) => ({
+      d, s: dn[d] * 1.6 + (maxF - freq[d]) * 0.25 + (getSize(d) === sizeChoice ? 2 : 0) + (getColor(d) === col ? 1.2 : 0)
+    })).sort((a, b) => b.s - a.s || ((a.d + seed) % 10) - ((b.d + seed) % 10));
+    const coh = ranked.find((x) => getSize(x.d) === sizeChoice && getColor(x.d) === col);
+    return [col, coh ? coh.d : ranked[0].d];
+  }
+
+  function generateAllPredictions(sortedDraws, nextIssue, liveScores) {
+    const digits = sortedDraws.map((r) => r.n);
+    const sizes = digits.map((d) => (d >= 5 ? 1 : 0));
+    const n = digits.length;
+    if (!n) return {};
+
+    const hedgeW = Object.fromEntries(BASE_MODELS.map((m) => [m, 1]));
+    const logPost = Object.fromEntries(BASE_MODELS.map((m) => [m, 0]));
+    const lrW = Array(12).fill(0);
+    const start = Math.max(1, n - 160);
+    for (let i = start; i < n; i++) {
+      const { probs, feats } = computeBaseProbs(digits, sizes, i, lrW);
+      const y = sizes[i];
+      for (const m of BASE_MODELS) {
+        const p = clampP(probs[m]);
+        const ok = (p >= 0.5) === (y === 1);
+        hedgeW[m] = 0.96 * hedgeW[m] * Math.exp(0.25 * (ok ? 1 : -1)) + 0.04;
+        logPost[m] = 0.97 * logPost[m] + Math.log(y ? p : 1 - p);
+      }
+      const err = probs.logreg - y;
+      for (let j = 0; j < 12; j++) lrW[j] -= 0.08 * (err * feats[j] + 0.015 * lrW[j]);
+    }
+
+    const next = computeBaseProbs(digits, sizes, n, lrW).probs;
+    const hSum = BASE_MODELS.reduce((a, m) => a + hedgeW[m], 0) || 1;
+    const pHedge = clampP(sigmoid(BASE_MODELS.reduce((a, m) => a + (hedgeW[m] / hSum) * logit(next[m]), 0)));
+    const maxLP = Math.max(...BASE_MODELS.map((m) => logPost[m]));
+    const bRaw = Object.fromEntries(BASE_MODELS.map((m) => [m, Math.exp(Math.max(-20, logPost[m] - maxLP))]));
+    const bSum = BASE_MODELS.reduce((a, m) => a + bRaw[m], 0) || 1;
+    const pBayes = clampP(BASE_MODELS.reduce((a, m) => a + (bRaw[m] / bSum) * next[m], 0));
+
+    const cand = { ...next, meta_hedge: pHedge, meta_bayes: pBayes };
+    let bestM = "meta_bayes", bestS = -1;
+    for (const m of Object.keys(cand)) {
+      const [h, t] = (liveScores && liveScores[m]) || [0, 0];
+      if (t >= 6) { const sc = wilson(h, t, 0.85); if (sc > bestS) { bestS = sc; bestM = m; } }
+    }
+    const pAuto = cand[bestM] ?? pBayes;
+
+    const scoredBase = BASE_MODELS.map((m) => {
+      const [h, t] = (liveScores && liveScores[m]) || [0, 0];
+      return t >= 6 ? [wilson(h, t, 0.85), m] : null;
+    }).filter(Boolean).sort((a, b) => b[0] - a[0]).slice(0, 5);
+    let pTop5 = pBayes;
+    if (scoredBase.length) {
+      let lo = 0, ws = 0;
+      for (const [sc, m] of scoredBase) { const wt = Math.max(0.05, sc - 0.30); lo += wt * logit(next[m]); ws += wt; }
+      if (ws > 0) pTop5 = clampP(sigmoid(lo / ws));
+    }
+
+    const pRand = (hash32(`rnd:${nextIssue}`) % 2) ? 0.51 : 0.49;
+    const allP = { ...next, meta_hedge: pHedge, meta_bayes: pBayes, auto_best: pAuto, top5_vote: pTop5, random: pRand };
+    const out = {};
+    for (const m of MODEL_ORDER) {
+      const pb = allP[m];
+      const sz = pb >= 0.5 ? "Big" : "Small";
+      const [col, dig] = pickColorDigit(digits, sz, nextIssue);
+      out[m] = { s: sz, p: Number(pb.toFixed(4)), c: col, d: dig };
+    }
+    return out;
+  }
+
+  // State
+  const emptyGame = () => ({ draws: {}, preds: {}, currentPeriod: null, lastSync: 0, lastErr: null, fetching: false });
+  const app = {
+    selGame: "WinGo_30S",
+    selModel: "auto_best",
+    autoPickBest: true,
+    histFilter: "all",
+    games: Object.fromEntries(GAMES.map((g) => [g.id, emptyGame()]))
+  };
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const p = JSON.parse(raw);
+      if (p.selGame && app.games[p.selGame]) app.selGame = p.selGame;
+      if (p.selModel) app.selModel = p.selModel;
+      if (typeof p.autoPickBest === "boolean") app.autoPickBest = p.autoPickBest;
+      if (p.games) {
+        for (const g of GAMES) {
+          if (p.games[g.id]) {
+            app.games[g.id].draws = p.games[g.id].draws || {};
+            app.games[g.id].preds = p.games[g.id].preds || {};
+            app.games[g.id].currentPeriod = p.games[g.id].currentPeriod || null;
+          }
+        }
+      }
+    } catch {}
+  }
+
+  function saveState() {
+    try {
+      const games = {};
+      for (const g of GAMES) {
+        const gs = app.games[g.id];
+        const dKeys = Object.keys(gs.draws).sort();
+        if (dKeys.length > MAX_DRAWS) for (const k of dKeys.slice(0, dKeys.length - MAX_DRAWS)) delete gs.draws[k];
+        const pKeys = Object.keys(gs.preds).sort();
+        if (pKeys.length > 400) for (const k of pKeys.slice(0, pKeys.length - 400)) delete gs.preds[k];
+        games[g.id] = { draws: gs.draws, preds: gs.preds, currentPeriod: gs.currentPeriod };
+      }
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ selGame: app.selGame, selModel: app.selModel, autoPickBest: app.autoPickBest, games }));
+    } catch {}
+  }
+
+  const getSortedDraws = (gid) => Object.values(app.games[gid].draws).sort((a, b) => a.i.length !== b.i.length ? a.i.length - b.i.length : a.i.localeCompare(b.i));
+
+  function computeModelStats(gid) {
+    const gs = app.games[gid];
+    const sorted = getSortedDraws(gid);
+    const today = todayUtc();
+    const stats = {};
+    for (const m of MODEL_ORDER) {
+      let tot = 0, hits = 0, tTot = 0, tHits = 0, hiTot = 0, hiHits = 0, cur = 0, best = 0;
+      let lvl = 1, l1 = 0, l2 = 0, l3 = 0, busts = 0;
+      const hitArr = [];
+      for (const r of sorted) {
+        const p = gs.preds[r.i] && gs.preds[r.i][m];
+        if (!p) continue;
+        const ok = (p.s === getSize(r.n)) ? 1 : 0;
+        tot++; hits += ok; hitArr.push(ok);
+        if (r.i.startsWith(today)) { tTot++; tHits += ok; }
+        if (Math.abs((p.p ?? 0.5) - 0.5) >= 0.06) { hiTot++; hiHits += ok; }
+        if (ok) {
+          if (lvl === 1) l1++; else if (lvl === 2) l2++; else l3++;
+          lvl = 1; cur++; if (cur > best) best = cur;
+        } else {
+          cur = 0; if (lvl >= 3) { busts++; lvl = 1; } else lvl++;
+        }
+      }
+      stats[m] = {
+        total: tot, hits, misses: tot - hits,
+        winPct: tot ? Number(((hits / tot) * 100).toFixed(1)) : null,
+        wilson: tot ? Number((wilson(hits, tot, 0.85) * 100).toFixed(1)) : 0,
+        winZ: tot >= 5 ? Number(((hits - 0.5 * tot) / Math.sqrt(0.25 * tot)).toFixed(2)) : null,
+        todayTotal: tTot, todayHits: tHits,
+        hiTotal: hiTot, hiHits, hiPct: hiTot ? Number(((hiHits / hiTot) * 100).toFixed(1)) : null,
+        last10: hitArr.slice(-10), streak: cur, best,
+        lvl: { cur: lvl, l1, l2, l3, busts },
+      };
+    }
+    let leaderId = "meta_bayes", bestW = -1;
+    for (const m of MODEL_ORDER) {
+      if (m === "random" || m === "auto_best") continue;
+      if (stats[m].total >= 6 && stats[m].wilson > bestW) { bestW = stats[m].wilson; leaderId = m; }
+    }
+    return { sorted, stats, leaderId };
+  }
+
+  function computeDiag(sorted) {
+    const n = sorted.length;
+    if (!n) return { n: 0, big: 0, small: 0, days: 0, z: null, corr: null, verdict: "Waiting for draws…" };
+    const dates = new Set(); let big = 0;
+    const sz = sorted.map((r) => { dates.add(r.i.slice(0, 8)); const b = r.n >= 5 ? 1 : 0; big += b; return b; });
+    const small = n - big;
+    let z = null, corr = null;
+    if (n >= 12 && big > 0 && small > 0) {
+      let runs = 1; for (let i = 1; i < n; i++) if (sz[i] !== sz[i - 1]) runs++;
+      const mu = (2 * big * small) / n + 1;
+      const v = (2 * big * small * (2 * big * small - n)) / (n * n * (n - 1));
+      if (v > 0) z = Number(((runs - mu) / Math.sqrt(v)).toFixed(2));
+      const mean = big / n;
+      let num = 0, den = 0;
+      for (let i = 0; i < n - 1; i++) num += (sz[i] - mean) * (sz[i + 1] - mean);
+      for (let i = 0; i < n; i++) den += (sz[i] - mean) ** 2;
+      if (den > 0) corr = Number((num / den).toFixed(2));
+    }
+    const verdict = z === null ? "Need ≥12 draws for randomness test."
+      : (Math.abs(z) < 1.96 && Math.abs(corr) < 2 / Math.sqrt(n))
+        ? `Consistent with random independent draws (|z|=${Math.abs(z)}, corr=${corr}).`
+        : `Short-term skew (z=${z}, corr=${corr}) — keep tracking to verify.`;
+    return { n, big, small, days: dates.size, z, corr, verdict };
+  }
+
+  let toastTimer = null;
+  function showToast(msg, kind = "") {
+    const el = document.getElementById("toast");
+    el.textContent = msg; el.className = "toast show " + kind;
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+  }
+
+  async function syncGame(g, manual = false) {
+    const gs = app.games[g.id];
+    if (gs.fetching) return;
+    gs.fetching = true;
+    try {
+      const res = await fetch(`${g.url}?ts=${Date.now()}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = JSON.parse(await res.text());
+      const list = json && json.data && json.data.list;
+      if (!Array.isArray(list) || !list.length) throw new Error("Empty feed");
+      gs.lastSync = Date.now(); gs.lastErr = null;
+      const ordered = list.slice().sort((a, b) => String(a.issueNumber).localeCompare(String(b.issueNumber)));
+      let added = 0, newest = null;
+      for (const it of ordered) {
+        const i = String(it.issueNumber || "").trim();
+        const n = Number(it.number);
+        if (!i || !Number.isInteger(n) || n < 0 || n > 9) continue;
+        if (!gs.draws[i]) { gs.draws[i] = { i, n }; added++; newest = gs.draws[i]; }
+      }
+      const { sorted, stats } = computeModelStats(g.id);
+      if (sorted.length) {
+        const nextP = addPeriod(sorted[sorted.length - 1].i, 1);
+        gs.currentPeriod = nextP;
+        if (!gs.preds[nextP]) {
+          const liveScores = {};
+          for (const m of [...BASE_MODELS, "meta_hedge", "meta_bayes"]) {
+            liveScores[m] = [stats[m].hits, stats[m].total];
+          }
+          gs.preds[nextP] = generateAllPredictions(sorted, nextP, liveScores);
+        }
+      }
+      saveState();
+      if (g.id === app.selGame && added === 1 && newest && gs.preds[newest.i] && gs.preds[newest.i][app.selModel]) {
+        const ok = gs.preds[newest.i][app.selModel].s === getSize(newest.n);
+        showToast(`${g.label} #${shortP(newest.i, 4)}: ${newest.n} (${getSize(newest.n)}) — ${ok ? "HIT ✓" : "MISS ✕"}`, ok ? "hit" : "miss");
+      } else if (manual && g.id === app.selGame) {
+        showToast(added ? `${g.label}: +${added} new` : `${g.label}: up to date`);
+      }
+    } catch (e) {
+      gs.lastErr = e.message || "Network error";
+      if (manual && g.id === app.selGame) showToast(`Sync failed: ${gs.lastErr}`);
+    } finally { gs.fetching = false; }
+  }
+
+  async function syncAll(manual = false) {
+    await Promise.all(GAMES.map((g) => syncGame(g, manual)));
+    render();
+  }
+
+  function render() {
+    const now = Date.now();
+    const anyLive = GAMES.some((g) => app.games[g.id].lastSync && !app.games[g.id].lastErr);
+    const pill = document.getElementById("srvPill");
+    pill.className = "status-pill " + (anyLive ? "live" : GAMES.every((g) => app.games[g.id].lastErr) ? "err" : "");
+    document.getElementById("srvTxt").textContent = anyLive ? "Live 4/4" : (GAMES.every((g) => app.games[g.id].lastErr) ? "Offline" : "Connecting…");
+
+    const curGame = GAMES.find((g) => g.id === app.selGame) || GAMES[0];
+    const gs = app.games[curGame.id];
+    const { sorted, stats, leaderId } = computeModelStats(curGame.id);
+    if (app.autoPickBest && leaderId) app.selModel = leaderId;
+
+    document.getElementById("periodTabs").innerHTML = GAMES.map((g) => {
+      const gg = app.games[g.id];
+      const cp = gg.currentPeriod && gg.preds[gg.currentPeriod] && gg.preds[gg.currentPeriod][app.selModel];
+      const left = g.periodMs - (now % g.periodMs);
+      return `<button type="button" class="ptab ${g.id === app.selGame ? "active" : ""}" data-g="${g.id}">
+        <span class="pn">${g.label}</span>
+        <span class="pt ${left <= 6000 ? "urgent" : ""}" data-t="${g.id}">${fmtTime(left)}</span>
+        <span class="pg ${cp ? (cp.s === "Big" ? "big" : "small") : ""}">${cp ? cp.s.toUpperCase() : "—"}</span>
+      </button>`;
+    }).join("");
+    document.querySelectorAll(".ptab").forEach((b) => b.addEventListener("click", () => { app.selGame = b.dataset.g; saveState(); render(); }));
+
+    const mInfo = ALL_MODELS.find((m) => m.id === app.selModel) || ALL_MODELS[0];
+    const curPreds = (gs.currentPeriod && gs.preds[gs.currentPeriod]) || {};
+    const cp = curPreds[app.selModel];
+    const st = stats[app.selModel];
+    const diag = computeDiag(sorted);
+
+    document.getElementById("heroLbl").textContent = `${curGame.title} · Next Period`;
+    document.getElementById("curPeriod").textContent = gs.currentPeriod || "—";
+    document.getElementById("activeModelLbl").textContent = `${app.autoPickBest ? "★ Auto #1 · " : ""}${mInfo.name} · Locked Pick`;
+
+    const cb = document.getElementById("callBanner");
+    cb.className = "call-banner " + (cp ? (cp.s === "Big" ? "big" : "small") : "");
+    document.getElementById("callVal").textContent = cp ? cp.s.toUpperCase() : "—";
+    document.getElementById("callSub").innerHTML = cp
+      ? `<span>${cp.s === "Big" ? "Numbers 5–9" : "Numbers 0–4"}</span>
+         <span style="display:inline-flex;align-items:center;gap:4px;"><span class="dot ${cp.c.toLowerCase()}"></span>${cp.c}</span>
+         <span style="display:inline-flex;align-items:center;gap:4px;">Top <span class="num num-sm ${dCls(cp.d)}">${cp.d}</span></span>`
+      : "Locking next period…";
+
+    const nonRand = Object.entries(curPreds).filter(([k]) => k !== "random").map(([, v]) => v);
+    const bV = nonRand.filter((v) => v.s === "Big").length, sV = nonRand.length - bV;
+    const maj = Math.max(bV, sV), totM = Math.max(1, nonRand.length);
+    const tier = !nonRand.length ? "Wait" : maj >= Math.floor(totM * 0.78) ? "Strong Lean" : maj >= Math.floor(totM * 0.60) ? "Moderate" : "Split (Low Edge)";
+    document.getElementById("consLeft").textContent = `Big: ${bV} · Small: ${sV}`;
+    document.getElementById("consBigBar").style.width = `${Math.round((bV / totM) * 100)}%`;
+    document.getElementById("consSmallBar").style.width = `${100 - Math.round((bV / totM) * 100)}%`;
+    const tb = document.getElementById("tierBadge");
+    tb.textContent = tier;
+    tb.className = "tier-badge " + (tier === "Strong Lean" ? "tier-strong" : tier === "Moderate" ? "tier-mod" : "tier-split");
+    document.getElementById("tipBox").textContent = nonRand.length
+      ? `${maj} of ${nonRand.length} models lean ${bV >= sV ? "BIG" : "SMALL"}. (Statistical tracker for entertainment — real outcomes are server-side.)`
+      : (gs.lastErr ? `Feed error: ${gs.lastErr}` : "Fetching live WinGo draws…");
+
+    document.getElementById("scoreTitle").textContent = `Live Accuracy — ${mInfo.name}`;
+    document.getElementById("scoreSaved").textContent = `${diag.n} draws saved`;
+    document.getElementById("kHit").textContent = st.hits;
+    document.getElementById("kPct").textContent = st.winPct !== null ? `${st.winPct}% win` : "fresh start";
+    document.getElementById("kMiss").textContent = st.misses;
+    document.getElementById("kTot").textContent = `${st.total} graded`;
+    document.getElementById("kToday").textContent = st.todayTotal ? `${Math.round((st.todayHits / st.todayTotal) * 100)}%` : "—";
+    document.getElementById("kTodaySub").textContent = `${st.todayHits}/${st.todayTotal}`;
+    document.getElementById("kStreak").textContent = st.streak;
+    document.getElementById("kBest").textContent = `Best: ${st.best}`;
+    document.getElementById("last10Strip").innerHTML = st.last10.length
+      ? st.last10.map((h) => `<span class="res-dot ${h ? "h" : "m"}">${h ? "✓" : "✕"}</span>`).join("")
+      : `<span style="font-size:11.5px;color:var(--muted);">Fresh start — waiting for next draw…</span>`;
+    const lv = st.lvl;
+    document.getElementById("lvlBox").innerHTML = `3-Level (next <strong>L${lv.cur}</strong>): <span class="green-t">L1 ${lv.l1}</span> · <span class="green-t">L2 ${lv.l2}</span> · <span class="green-t">L3 ${lv.l3}</span> · <span class="red-t">Busts ${lv.busts}</span>${st.hiTotal ? ` · Hi-edge: <strong>${st.hiPct}%</strong>` : ""}${st.winZ !== null ? ` · z=${st.winZ >= 0 ? "+" : ""}${st.winZ}` : ""}`;
+
+    document.getElementById("latestBalls").innerHTML = sorted.slice(-6).reverse().map((r) =>
+      `<div class="ball-col"><span class="num ${dCls(r.n)}">${r.n}</span><div class="ball-lbl ${r.n >= 5 ? "b" : "s"}">${getSize(r.n)}</div><div class="ball-p">#${shortP(r.i, 4)}</div></div>`
+    ).join("");
+
+    const apBtn = document.getElementById("autoPickBtn");
+    apBtn.textContent = app.autoPickBest ? "★ Auto #1: ON" : "Auto #1: OFF";
+    apBtn.style.borderColor = app.autoPickBest ? "rgba(16,185,129,0.55)" : "";
+    apBtn.style.color = app.autoPickBest ? "#6ee7b7" : "";
+
+    const ranked = ALL_MODELS.slice().sort((a, b) => (stats[b.id].wilson - stats[a.id].wilson) || ((stats[b.id].winPct ?? -1) - (stats[a.id].winPct ?? -1)));
+    document.getElementById("modelsList").innerHTML = ranked.map((m, idx) => {
+      const s = stats[m.id], np = curPreds[m.id];
+      const dots = s.last10.slice(-8).map((h) => `<span class="md ${h ? "h" : "m"}"></span>`).join("");
+      return `<div class="model-row ${m.id === app.selModel ? "active" : ""}" data-m="${m.id}">
+        <div class="mr-left">
+          <div class="mr-name">#${idx + 1} ${m.name} ${m.id === "random" ? '<span class="chip chip-base">Baseline</span>' : ""} ${m.id === app.selModel ? '<span class="chip chip-hit" style="font-size:9px;padding:1px 5px;">Active</span>' : ""}</div>
+          <div class="mr-desc">${m.desc}</div>
+          <div style="margin-top:4px;display:flex;align-items:center;gap:6px;">
+            <span class="mini-dots">${dots}</span>
+            ${np ? `<span class="chip ${np.s === "Big" ? "chip-big" : "chip-small"}" style="font-size:9.5px;padding:1px 6px;">Next: ${np.s}</span>` : ""}
+          </div>
+        </div>
+        <div class="mr-right">
+          <div class="mr-pct ${s.winPct !== null ? (s.winPct >= 55 ? "green-t" : s.winPct < 45 ? "red-t" : "") : ""}">${s.winPct !== null ? s.winPct + "%" : "—"}</div>
+          <div class="mr-hm">${s.hits}H / ${s.misses}M${s.winZ !== null ? ` · z${s.winZ >= 0 ? "+" : ""}${s.winZ}` : ""}</div>
+        </div>
+      </div>`;
+    }).join("");
+    document.querySelectorAll(".model-row").forEach((el) => el.addEventListener("click", () => {
+      app.autoPickBest = false; app.selModel = el.dataset.m; saveState(); render();
+      showToast(`Locked: ${(ALL_MODELS.find((x) => x.id === app.selModel) || {}).name}`);
+    }));
+
+    document.getElementById("diagSpan").textContent = `${diag.days}d · ${diag.n} draws`;
+    document.getElementById("diagBox").innerHTML = `<strong>${diag.verdict}</strong><br><span style="color:var(--muted);">Runs z: ${diag.z ?? "—"} · Lag-1 corr: ${diag.corr ?? "—"}</span>`;
+    const freq = Array(10).fill(0); sorted.forEach((r) => freq[r.n]++);
+    const maxF = Math.max(...freq, 1), pctB = diag.n ? Math.round((diag.big / diag.n) * 100) : 0;
+    document.getElementById("freqSplit").textContent = diag.n ? `Big ${pctB}% (${diag.big}) · Small ${100 - pctB}% (${diag.small})` : "—";
+    document.getElementById("freqBox").innerHTML = freq.map((c, d) => `<div class="fc"><div class="n">${c}</div><div class="bar" style="height:${Math.round((c / maxF) * 44) + (c ? 6 : 2)}px;background:${d === 0 ? "linear-gradient(180deg,#a855f7,#f43f5e)" : d === 5 ? "linear-gradient(180deg,#a855f7,#10b981)" : d % 2 ? "#10b981" : "#f43f5e"};opacity:${c ? 0.92 : 0.2};"></div><div class="d">${d}</div></div>`).join("");
+
+    document.getElementById("histTitle").textContent = `${curGame.title} — ${mInfo.name}`;
+    const filtered = sorted.slice(-40).reverse().filter((r) => {
+      const p = gs.preds[r.i] && gs.preds[r.i][app.selModel];
+      if (app.histFilter === "hit") return p && p.s === getSize(r.n);
+      if (app.histFilter === "miss") return p && p.s !== getSize(r.n);
+      return true;
+    });
+    document.getElementById("histCount").textContent = `${filtered.length} shown`;
+    document.getElementById("histBody").innerHTML = filtered.length
+      ? filtered.map((r) => {
+          const p = gs.preds[r.i] && gs.preds[r.i][app.selModel];
+          const ok = p ? p.s === getSize(r.n) : null;
+          return `<tr><td class="mono">${shortP(r.i, 6)}</td><td><span class="num num-sm ${dCls(r.n)}">${r.n}</span></td><td><span class="chip ${r.n >= 5 ? "chip-big" : "chip-small"}">${getSize(r.n)}</span></td><td>${p ? `<span class="chip ${p.s === "Big" ? "chip-big" : "chip-small"}">${p.s}</span>` : "—"}</td><td>${ok === null ? `<span class="chip chip-pend">Feed</span>` : ok ? `<span class="chip chip-hit">HIT</span>` : `<span class="chip chip-miss">MISS</span>`}</td></tr>`;
+        }).join("")
+      : `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:16px;">No matching rounds yet.</td></tr>`;
+  }
+
+  const lastPolled = Object.fromEntries(GAMES.map((g) => [g.id, 0]));
+  function tick() {
+    const now = Date.now();
+    const sel = GAMES.find((g) => g.id === app.selGame) || GAMES[0];
+    const left = sel.periodMs - (now % sel.periodMs);
+    const t = document.getElementById("timer");
+    t.textContent = fmtTime(left); t.classList.toggle("urgent", left <= 6000);
+    const f = document.getElementById("pFill");
+    f.style.width = `${(left / sel.periodMs) * 100}%`; f.classList.toggle("urgent", left <= 6000);
+    for (const g of GAMES) {
+      const el = document.querySelector(`[data-t="${g.id}"]`);
+      if (el) { const gl = g.periodMs - (now % g.periodMs); el.textContent = fmtTime(gl); el.classList.toggle("urgent", gl <= 6000); }
+      const into = now % g.periodMs;
+      const interval = (into < 7000 || (g.periodMs - into) < 3500) ? 1800 : (g.id === sel.id ? 4000 : 10000);
+      if (!app.games[g.id].fetching && now - lastPolled[g.id] >= interval) {
+        lastPolled[g.id] = now;
+        syncGame(g, false).then(() => render());
+      }
+    }
+  }
+
+  document.getElementById("srvPill").addEventListener("click", () => syncAll(true));
+  document.getElementById("autoPickBtn").addEventListener("click", () => { app.autoPickBest = !app.autoPickBest; saveState(); render(); showToast(app.autoPickBest ? "Auto #1 ON" : "Auto #1 OFF"); });
+  document.getElementById("resetPredBtn").addEventListener("click", () => document.getElementById("confirmBar").classList.toggle("open"));
+  document.getElementById("confirmNo").addEventListener("click", () => document.getElementById("confirmBar").classList.remove("open"));
+  document.getElementById("confirmYes").addEventListener("click", () => {
+    for (const g of GAMES) {
+      app.games[g.id].preds = {};
+      const sorted = getSortedDraws(g.id);
+      if (sorted.length) {
+        const nextP = addPeriod(sorted[sorted.length - 1].i, 1);
+        app.games[g.id].currentPeriod = nextP;
+        app.games[g.id].preds[nextP] = generateAllPredictions(sorted, nextP, {});
+      }
+    }
+    document.getElementById("confirmBar").classList.remove("open");
+    saveState(); render(); showToast("All predictions restarted from 0!");
+  });
+  document.getElementById("exportBtn").addEventListener("click", () => {
+    const blob = new Blob([JSON.stringify(app.games, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob); const a = document.createElement("a");
+    a.href = url; a.download = `wingo-backup-${todayUtc()}.json`; a.click(); URL.revokeObjectURL(url);
+    showToast("Backup exported");
+  });
+  document.querySelectorAll(".tab-btn").forEach((b) => b.addEventListener("click", () => {
+    document.querySelectorAll(".tab-btn").forEach((x) => x.classList.toggle("active", x === b));
+    document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.id === "page-" + b.dataset.tab));
+  }));
+  document.querySelectorAll(".fpill").forEach((b) => b.addEventListener("click", () => {
+    app.histFilter = b.dataset.f;
+    document.querySelectorAll(".fpill").forEach((x) => x.classList.toggle("active", x === b));
+    render();
+  }));
+
+  loadState();
+  render();
+  for (const g of GAMES) lastPolled[g.id] = Date.now();
+  syncAll(false);
+  setInterval(tick, 300);
+})();
+</script>
+</body>
+</html>

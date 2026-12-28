@@ -1,0 +1,658 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>WinGo Live — Simple 24/7 Prediction Tracker</title>
+<style>
+  :root {
+    --bg: #070c18;
+    --card: #11182c;
+    --card-2: #18223d;
+    --border: rgba(148, 163, 184, 0.16);
+    --text: #eef2ff;
+    --muted: #94a3b8;
+    --green: #10b981;
+    --green-soft: rgba(16, 185, 129, 0.16);
+    --red: #f43f5e;
+    --red-soft: rgba(244, 63, 94, 0.16);
+    --violet: #a855f7;
+    --big: #f59e0b;
+    --big-soft: rgba(245, 158, 11, 0.2);
+    --small: #38bdf8;
+    --small-soft: rgba(56, 189, 248, 0.2);
+    --accent: #6366f1;
+    --radius: 18px;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: radial-gradient(circle at top center, #1b2750 0%, var(--bg) 55%);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    min-height: 100vh;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .app { max-width: 560px; margin: 0 auto; padding: 12px 12px 86px; }
+
+  /* Top Bar */
+  header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 11px; }
+  .brand { display: flex; align-items: center; gap: 9px; }
+  .logo {
+    width: 36px; height: 36px; border-radius: 12px;
+    background: linear-gradient(135deg, #10b981, #6366f1 55%, #f43f5e);
+    display: grid; place-items: center; font-weight: 900; font-size: 13px;
+    box-shadow: 0 6px 18px rgba(99, 102, 241, 0.35);
+  }
+  h1 { margin: 0; font-size: 16.5px; letter-spacing: -0.02em; }
+  .sub { margin: 1px 0 0; font-size: 11px; color: var(--muted); }
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
+    border-radius: 999px; font-size: 11px; font-weight: 700;
+    border: 1px solid var(--border); background: var(--card); color: #cbd5e1;
+  }
+  .status-pill.live { background: var(--green-soft); border-color: rgba(16,185,129,0.4); color: #6ee7b7; }
+  .status-pill.err { background: var(--red-soft); border-color: rgba(244,63,94,0.4); color: #fda4af; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #64748b; display: inline-block; flex-shrink: 0; }
+  .dot.green { background: var(--green); box-shadow: 0 0 7px rgba(16,185,129,0.8); }
+  .dot.red { background: var(--red); }
+  .dot.violet { background: var(--violet); }
+  .status-pill.live .dot { background: var(--green); animation: pulse 1.6s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1;} 50%{opacity:0.4;} }
+
+  /* Period Selector Pills */
+  .period-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
+  .ptab {
+    border: 1.5px solid var(--border); background: rgba(17,24,44,0.9); color: var(--text);
+    border-radius: 14px; padding: 8px 4px; text-align: center; cursor: pointer; transition: 0.14s;
+  }
+  .ptab.active { border-color: var(--accent); background: linear-gradient(180deg, rgba(99,102,241,0.28), rgba(17,24,44,0.95)); box-shadow: 0 4px 14px rgba(99,102,241,0.28); }
+  .ptab .pn { font-size: 13px; font-weight: 800; display: block; }
+  .ptab .pt { font-family: ui-monospace, monospace; font-size: 11px; color: var(--muted); display: block; margin-top: 2px; }
+  .ptab .pt.urgent { color: #fb7185; font-weight: 800; }
+  .ptab .pg { font-size: 9.5px; font-weight: 800; margin-top: 3px; display: inline-block; padding: 1px 6px; border-radius: 999px; }
+  .ptab .pg.big { background: var(--big-soft); color: #fcd34d; }
+  .ptab .pg.small { background: var(--small-soft); color: #7dd3fc; }
+
+  /* Cards */
+  .card {
+    background: linear-gradient(180deg, rgba(24,34,61,0.94), rgba(13,20,38,0.97));
+    border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 15px; margin-bottom: 12px; box-shadow: 0 12px 30px rgba(0,0,0,0.28);
+  }
+  .card-h { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; font-size: 13px; font-weight: 700; color: #dbeafe; }
+  .card-h small { color: var(--muted); font-weight: 500; font-size: 11px; }
+
+  /* Hero Next Call */
+  .hero-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+  .period-lbl { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .period-val { font-family: ui-monospace, monospace; font-size: 15.5px; font-weight: 800; margin-top: 2px; }
+  .timer-pill {
+    font-family: ui-monospace, monospace; font-size: 23px; font-weight: 900;
+    padding: 5px 12px; border-radius: 12px; background: rgba(7,12,24,0.72); border: 1px solid var(--border);
+  }
+  .timer-pill.urgent { color: #fb7185; border-color: rgba(244,63,94,0.45); }
+
+  .progress { height: 6px; background: rgba(148,163,184,0.16); border-radius: 999px; overflow: hidden; margin-bottom: 14px; }
+  .progress > div { height: 100%; background: linear-gradient(90deg, #10b981, #6366f1); transition: width 0.25s linear; }
+  .progress > div.urgent { background: linear-gradient(90deg, #f59e0b, #f43f5e); }
+
+  .call-banner {
+    border-radius: 16px; padding: 18px 14px; text-align: center;
+    border: 1.5px solid var(--border); background: rgba(7,12,24,0.68);
+    margin-bottom: 12px;
+  }
+  .call-banner.big { border-color: rgba(245,158,11,0.6); background: linear-gradient(160deg, rgba(245,158,11,0.24), rgba(7,12,24,0.78)); }
+  .call-banner.small { border-color: rgba(56,189,248,0.6); background: linear-gradient(160deg, rgba(56,189,248,0.24), rgba(7,12,24,0.78)); }
+  .call-k { font-size: 11px; color: #cbd5e1; text-transform: uppercase; letter-spacing: 0.08em; }
+  .call-v { font-size: 42px; font-weight: 900; letter-spacing: 0.04em; line-height: 1.05; margin: 4px 0; }
+  .call-banner.big .call-v { color: #fcd34d; }
+  .call-banner.small .call-v { color: #7dd3fc; }
+  .call-sub { font-size: 12px; color: #e2e8f0; display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+
+  .consensus-wrap { margin-bottom: 10px; }
+  .cons-top { display: flex; justify-content: space-between; font-size: 11.5px; margin-bottom: 5px; font-weight: 600; }
+  .cons-bar { height: 10px; border-radius: 999px; background: var(--small-soft); overflow: hidden; display: flex; border: 1px solid var(--border); }
+  .cons-big { background: linear-gradient(90deg, #f59e0b, #fbbf24); height: 100%; transition: width 0.3s; }
+  .cons-small { background: linear-gradient(90deg, #0ea5e9, #38bdf8); height: 100%; transition: width 0.3s; }
+
+  .tier-badge {
+    display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700;
+  }
+  .tier-strong { background: var(--green-soft); color: #6ee7b7; }
+  .tier-mod { background: var(--big-soft); color: #fcd34d; }
+  .tier-split { background: rgba(148,163,184,0.18); color: #cbd5e1; }
+
+  .tip-box {
+    font-size: 11.5px; color: #cbd5e1; line-height: 1.4;
+    background: rgba(7,12,24,0.52); border: 1px solid var(--border);
+    border-radius: 12px; padding: 9px 11px;
+  }
+
+  /* Scoreboard */
+  .score-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; margin-bottom: 10px; }
+  .sbox { background: rgba(7,12,24,0.58); border: 1px solid var(--border); border-radius: 12px; padding: 9px 4px; text-align: center; }
+  .sbox .l { font-size: 10px; color: var(--muted); }
+  .sbox .v { font-size: 19px; font-weight: 800; margin-top: 2px; }
+  .sbox .s { font-size: 9.5px; color: var(--muted); }
+  .green-t { color: #6ee7b7; }
+  .red-t { color: #fda4af; }
+
+  .dot-strip { display: flex; align-items: center; gap: 6px; justify-content: center; flex-wrap: wrap; padding: 6px 0 2px; }
+  .res-dot {
+    width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
+    font-size: 11px; font-weight: 800;
+  }
+  .res-dot.h { background: var(--green-soft); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.45); }
+  .res-dot.m { background: var(--red-soft); color: #fda4af; border: 1px solid rgba(244,63,94,0.45); }
+  .mini-dots { display: inline-flex; gap: 2.5px; }
+  .md { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+  .md.h { background: var(--green); }
+  .md.m { background: var(--red); }
+
+  /* Balls */
+  .balls { display: flex; gap: 7px; overflow-x: auto; padding-bottom: 4px; justify-content: space-between; }
+  .ball-col { flex: 1; min-width: 44px; background: rgba(7,12,24,0.62); border: 1px solid var(--border); border-radius: 12px; padding: 7px 4px; text-align: center; }
+  .num { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; font-size: 12.5px; font-weight: 800; color: #fff; }
+  .num-sm { width: 22px; height: 22px; font-size: 11px; }
+  .d-green { background: linear-gradient(145deg, #10b981, #047857); }
+  .d-red { background: linear-gradient(145deg, #f43f5e, #be123c); }
+  .d-0 { background: linear-gradient(135deg, #f43f5e 48%, #9333ea 52%); }
+  .d-5 { background: linear-gradient(135deg, #10b981 48%, #9333ea 52%); }
+  .ball-lbl { font-size: 10px; font-weight: 700; margin-top: 3px; }
+  .ball-lbl.b { color: #fcd34d; }
+  .ball-lbl.s { color: #7dd3fc; }
+  .ball-p { font-family: ui-monospace, monospace; font-size: 9px; color: var(--muted); }
+
+  /* Chips */
+  .chip { display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700; }
+  .chip-big { background: var(--big-soft); color: #fcd34d; }
+  .chip-small { background: var(--small-soft); color: #7dd3fc; }
+  .chip-hit { background: var(--green-soft); color: #6ee7b7; }
+  .chip-miss { background: var(--red-soft); color: #fda4af; }
+  .chip-pend { background: rgba(148,163,184,0.16); color: #cbd5e1; }
+  .chip-base { background: rgba(168,85,247,0.2); color: #e9d5ff; font-size: 9px; padding: 1px 5px; margin-left: 4px; }
+
+  /* Models list */
+  .model-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 10px; border-radius: 13px; background: rgba(7,12,24,0.5); border: 1px solid var(--border);
+    margin-bottom: 7px; cursor: pointer;
+  }
+  .model-row.active { border-color: var(--accent); background: rgba(99,102,241,0.16); }
+  .mr-left { min-width: 0; flex: 1; }
+  .mr-name { font-size: 13px; font-weight: 800; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .mr-desc { font-size: 10.5px; color: var(--muted); margin-top: 2px; line-height: 1.25; }
+  .mr-right { text-align: right; flex-shrink: 0; }
+  .mr-pct { font-size: 15px; font-weight: 800; }
+  .mr-hm { font-size: 10px; color: var(--muted); }
+
+  /* Filters & Table */
+  .filter-row { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+  .fpill {
+    border: 1px solid var(--border); background: rgba(7,12,24,0.6); color: #cbd5e1;
+    border-radius: 999px; padding: 5px 11px; font-size: 11px; font-weight: 700; cursor: pointer;
+  }
+  .fpill.active { background: var(--accent); border-color: transparent; color: #fff; }
+  .tw { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  th, td { padding: 7px 4px; border-bottom: 1px solid rgba(148,163,184,0.12); text-align: left; white-space: nowrap; }
+  th:last-child, td:last-child { text-align: right; }
+  th { font-size: 9.5px; text-transform: uppercase; color: var(--muted); }
+  .mono { font-family: ui-monospace, monospace; font-size: 10.5px; }
+
+  .freq { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; align-items: end; height: 74px; padding-top: 8px; }
+  .fc { display: flex; flex-direction: column; align-items: center; height: 100%; justify-content: flex-end; gap: 2px; }
+  .fc .n { font-size: 9px; color: var(--muted); }
+  .fc .bar { width: 100%; min-height: 3px; border-radius: 4px 4px 2px 2px; }
+  .fc .d { font-size: 10.5px; font-weight: 700; }
+
+  .btn {
+    border: 1px solid var(--border); background: var(--card-2); color: var(--text);
+    border-radius: 10px; padding: 7px 12px; font-size: 12px; font-weight: 600;
+    cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 5px;
+  }
+
+  /* Bottom Tab Bar */
+  nav.tabs {
+    position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%);
+    width: calc(100% - 20px); max-width: 536px;
+    background: rgba(16, 23, 42, 0.96); backdrop-filter: blur(12px);
+    border: 1px solid rgba(148,163,184,0.24); border-radius: 18px;
+    display: grid; grid-template-columns: repeat(3, 1fr); padding: 5px; gap: 4px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.55); z-index: 50;
+  }
+  .tab-btn {
+    border: 0; background: transparent; color: var(--muted);
+    padding: 8px 4px; border-radius: 13px; font-size: 11.5px; font-weight: 700;
+    cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 5px;
+  }
+  .tab-btn.active { background: var(--accent); color: #fff; box-shadow: 0 4px 12px rgba(99,102,241,0.35); }
+
+  .page { display: none; }
+  .page.active { display: block; }
+
+  .toast {
+    position: fixed; left: 50%; top: 14px; transform: translateX(-50%) translateY(-20px);
+    background: #1e293b; color: #f8fafc; border: 1px solid rgba(148,163,184,0.38);
+    padding: 8px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 700;
+    opacity: 0; pointer-events: none; transition: 0.22s; z-index: 99; box-shadow: 0 10px 26px rgba(0,0,0,0.45);
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .toast.hit { border-color: rgba(16,185,129,0.7); color: #6ee7b7; }
+  .toast.miss { border-color: rgba(244,63,94,0.7); color: #fda4af; }
+</style>
+</head>
+<body>
+<div class="toast" id="toast"></div>
+
+<div class="app">
+  <header>
+    <div class="brand">
+      <div class="logo">WG</div>
+      <div>
+        <h1>WinGo Live Tracker</h1>
+        <p class="sub">24/7 auto-running · 25 models · real Hit/Miss</p>
+      </div>
+    </div>
+    <span class="status-pill" id="srvPill"><span class="dot"></span><span id="srvTxt">Connecting…</span></span>
+  </header>
+
+  <div id="errBox" class="card" style="display:none;border-color:rgba(244,63,94,0.45);">
+    <div style="color:#fda4af;font-weight:700;margin-bottom:4px;">Live server offline / unreachable</div>
+    <div style="font-size:11.5px;color:#e2e8f0;line-height:1.4;" id="errTxt">Open <strong>http://127.0.0.1:8787</strong> in Chrome on this phone.</div>
+  </div>
+
+  <!-- Quick 4-Period Selector (always visible at top) -->
+  <div class="period-tabs" id="periodTabs"></div>
+
+  <!-- TAB 1: PREDICT (clean, friendly home screen) -->
+  <main class="page active" id="page-predict">
+    <section class="card">
+      <div class="hero-top">
+        <div>
+          <div class="period-lbl" id="heroLbl">WinGo 30S · Next Period</div>
+          <div class="period-val" id="curPeriod">—</div>
+        </div>
+        <div class="timer-pill" id="timer">--:--</div>
+      </div>
+      <div class="progress"><div id="pFill" style="width:100%"></div></div>
+
+      <div class="call-banner" id="callBanner">
+        <div class="call-k" id="activeModelLbl">Auto Best · Locked Pick</div>
+        <div class="call-v" id="callVal">—</div>
+        <div class="call-sub" id="callSub">Waiting for server…</div>
+      </div>
+
+      <div class="consensus-wrap">
+        <div class="cons-top">
+          <span id="consLeft">Big — · Small —</span>
+          <span class="tier-badge tier-split" id="tierBadge">—</span>
+        </div>
+        <div class="cons-bar">
+          <div class="cons-big" id="consBigBar" style="width:50%"></div>
+          <div class="cons-small" id="consSmallBar" style="width:50%"></div>
+        </div>
+      </div>
+
+      <div class="tip-box" id="tipBox">Loading model consensus…</div>
+    </section>
+
+    <section class="card">
+      <div class="card-h">
+        <span id="scoreTitle">Live Accuracy (Auto Best)</span>
+        <small id="scoreSaved">—</small>
+      </div>
+      <div class="score-grid">
+        <div class="sbox"><div class="l">Hits</div><div class="v green-t" id="kHit">0</div><div class="s" id="kPct">—</div></div>
+        <div class="sbox"><div class="l">Misses</div><div class="v red-t" id="kMiss">0</div><div class="s" id="kTot">0 rounds</div></div>
+        <div class="sbox"><div class="l">Today</div><div class="v" id="kToday">—</div><div class="s" id="kTodaySub">0/0</div></div>
+        <div class="sbox"><div class="l">Streak</div><div class="v" id="kStreak">0</div><div class="s" id="kBest">Best: 0</div></div>
+      </div>
+      <div style="text-align:center;font-size:10.5px;color:var(--muted);margin-bottom:2px;">Last 10 rounds (oldest → newest)</div>
+      <div class="dot-strip" id="last10Strip"></div>
+      <div id="lvlBox" style="margin-top:9px;padding:7px 9px;border-radius:10px;background:rgba(7,12,24,0.52);border:1px solid var(--border);font-size:10.5px;color:#cbd5e1;text-align:center;"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-h">
+        <span>Latest 6 Actual Draws</span>
+        <small>Live from feed</small>
+      </div>
+      <div class="balls" id="latestBalls"></div>
+    </section>
+  </main>
+
+  <!-- TAB 2: MODELS LEADERBOARD -->
+  <main class="page" id="page-models">
+    <section class="card">
+      <div class="card-h">
+        <span>All 25 Models (Tap to Select)</span>
+        <button type="button" class="btn" id="autoPickBtn" style="padding:4px 9px;font-size:10.5px;">★ Auto #1: ON</button>
+      </div>
+      <div style="font-size:11px;color:var(--muted);margin-bottom:10px;line-height:1.35;">
+        <strong>Auto #1</strong> automatically follows the highest-ranked reliable model (by Wilson score, ignoring <strong>Random</strong>). Tap any row to lock manually.
+      </div>
+      <div id="modelsList"></div>
+    </section>
+  </main>
+
+  <!-- TAB 3: HISTORY & DIAGNOSTICS -->
+  <main class="page" id="page-history">
+    <section class="card">
+      <div class="card-h">
+        <span>Is It Predictable?</span>
+        <small id="diagSpan">—</small>
+      </div>
+      <div class="tip-box" id="diagBox">Loading randomness check…</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;">
+        <span style="font-size:11px;color:var(--muted);" id="freqSplit">—</span>
+        <a class="btn" id="exportBtn" href="http://127.0.0.1:8787/api/export" target="_blank">↓ Export Backup</a>
+      </div>
+      <div class="freq" id="freqBox"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-h">
+        <span id="histTitle">Graded History</span>
+        <small id="histCount">—</small>
+      </div>
+      <div class="filter-row">
+        <button type="button" class="fpill active" data-f="all">All</button>
+        <button type="button" class="fpill" data-f="hit">Hits Only</button>
+        <button type="button" class="fpill" data-f="miss">Misses Only</button>
+      </div>
+      <div class="tw">
+        <table>
+          <thead><tr><th>Period</th><th>No.</th><th>Actual</th><th>Pick</th><th>Result</th></tr></thead>
+          <tbody id="histBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</div>
+
+<nav class="tabs" aria-label="Navigation">
+  <button class="tab-btn active" data-tab="predict" type="button">🎯 Predict</button>
+  <button class="tab-btn" data-tab="models" type="button">🏆 Models (25)</button>
+  <button class="tab-btn" data-tab="history" type="button">📊 History</button>
+</nav>
+
+<script>
+(() => {
+  const API_BASE = (location.protocol === "http:" || location.protocol === "https:") && location.hostname === "127.0.0.1"
+    ? ""
+    : "http://127.0.0.1:8787";
+
+  const dCls = (d) => d === 0 ? "d-0" : d === 5 ? "d-5" : (d % 2 === 1 ? "d-green" : "d-red");
+  const shortP = (p, k = 5) => { const s = String(p || ""); return s.length > k ? "…" + s.slice(-k) : s; };
+  const fmtTime = (ms) => {
+    const s = Math.max(0, Math.ceil(ms / 1000));
+    return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  };
+  const fmtUp = (sec) => sec < 60 ? `${sec}s` : sec < 3600 ? `${Math.floor(sec / 60)}m` : `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m`;
+
+  let data = null;
+  let selGame = "WinGo_30S";
+  let selModel = "auto_best";
+  let autoPickBest = true;
+  let histFilter = "all";
+  let serverOffsetMs = 0;
+  let lastSeenIssue = {};
+  let toastTimer = null;
+
+  function showToast(msg, kind = "") {
+    const el = document.getElementById("toast");
+    el.textContent = msg;
+    el.className = "toast show " + kind;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+  }
+
+  async function pull() {
+    try {
+      const res = await fetch(`${API_BASE}/api/state?ts=${Date.now()}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const next = await res.json();
+      serverOffsetMs = (next.server_time_ms || Date.now()) - Date.now();
+
+      // Notify on newly graded draw for the selected game
+      const g = next.games && next.games[selGame];
+      if (g && g.recent && g.recent.length) {
+        const newest = g.recent[0];
+        if (lastSeenIssue[selGame] && lastSeenIssue[selGame] !== newest.issue) {
+          const p = newest.preds && newest.preds[selModel];
+          if (p && (p.hit === 1 || p.hit === 0)) {
+            showToast(`${g.label} #${shortP(newest.issue, 4)}: ${newest.number} (${newest.size}) — ${p.hit === 1 ? "HIT ✓" : "MISS ✕"}`, p.hit === 1 ? "hit" : "miss");
+          }
+        }
+        lastSeenIssue[selGame] = newest.issue;
+      }
+
+      data = next;
+      document.getElementById("errBox").style.display = "none";
+      document.getElementById("srvPill").className = "status-pill live";
+      document.getElementById("srvTxt").textContent = `Live · ${fmtUp(data.uptime_sec || 0)}`;
+      render();
+    } catch (e) {
+      document.getElementById("srvPill").className = "status-pill err";
+      document.getElementById("srvTxt").textContent = "Offline";
+      document.getElementById("errBox").style.display = "block";
+      document.getElementById("errTxt").textContent = `Can't reach ${API_BASE || "http://127.0.0.1:8787"} (${e.message}). Open http://127.0.0.1:8787 in Chrome.`;
+    }
+  }
+
+  function render() {
+    if (!data || !data.games) return;
+    const now = Date.now() + serverOffsetMs;
+    const gids = ["WinGo_30S", "WinGo_1M", "WinGo_3M", "WinGo_5M"];
+
+    // Period selector tabs
+    document.getElementById("periodTabs").innerHTML = gids.map((gid) => {
+      const gg = data.games[gid];
+      if (!gg) return "";
+      const cp = gg.current_preds[selModel] || gg.current_preds.meta_hedge;
+      const msLeft = gg.period_ms - (now % gg.period_ms);
+      return `<button type="button" class="ptab ${gid === selGame ? "active" : ""}" data-g="${gid}">
+        <span class="pn">${gg.label}</span>
+        <span class="pt ${msLeft <= 6000 ? "urgent" : ""}" data-t="${gid}">${fmtTime(msLeft)}</span>
+        <span class="pg ${cp ? (cp.size === "Big" ? "big" : "small") : ""}">${cp ? cp.size.toUpperCase() : "—"}</span>
+      </button>`;
+    }).join("");
+    document.querySelectorAll(".ptab").forEach((b) => b.addEventListener("click", () => { selGame = b.dataset.g; render(); }));
+
+    const g = data.games[selGame];
+    if (!g) return;
+    if (autoPickBest && g.leader_id) {
+      selModel = g.leader_id;
+    }
+    const apBtn = document.getElementById("autoPickBtn");
+    if (apBtn) {
+      apBtn.textContent = autoPickBest ? "★ Auto #1: ON" : "Auto #1: OFF";
+      apBtn.style.borderColor = autoPickBest ? "rgba(16,185,129,0.55)" : "";
+      apBtn.style.color = autoPickBest ? "#6ee7b7" : "";
+    }
+    const mInfo = (data.models || []).find((m) => m.id === selModel) || { id: selModel, name: selModel, desc: "" };
+    const cp = g.current_preds[selModel] || g.current_preds.meta_hedge;
+    const st = g.stats[selModel] || { total: 0, hits: 0, misses: 0, win_pct: null, today_total: 0, today_hits: 0, last10: [], streak: 0, best_streak: 0 };
+    const cons = g.consensus || { big_votes: 0, small_votes: 0, total_models: 0, winner: "Big", tier: "Wait", message: "" };
+
+    // Hero
+    document.getElementById("heroLbl").textContent = `${g.title} · Next Period`;
+    document.getElementById("curPeriod").textContent = g.current_period || "—";
+    document.getElementById("activeModelLbl").textContent = `${autoPickBest ? "★ Auto #1 · " : ""}${mInfo.name} · Locked Pick`;
+
+    const cb = document.getElementById("callBanner");
+    cb.className = "call-banner " + (cp ? (cp.size === "Big" ? "big" : "small") : "");
+    document.getElementById("callVal").textContent = cp ? cp.size.toUpperCase() : "—";
+    document.getElementById("callSub").innerHTML = cp
+      ? `<span>${cp.size === "Big" ? "Numbers 5–9" : "Numbers 0–4"}</span>
+         <span style="display:inline-flex;align-items:center;gap:4px;"><span class="dot ${cp.color.toLowerCase()}"></span>${cp.color}</span>
+         <span style="display:inline-flex;align-items:center;gap:4px;">Top <span class="num num-sm ${dCls(cp.digit)}">${cp.digit}</span></span>`
+      : "Locking next period…";
+
+    // Consensus bar
+    const totM = Math.max(1, cons.total_models || 1);
+    const bigPct = Math.round((cons.big_votes / totM) * 100);
+    document.getElementById("consLeft").textContent = `Big: ${cons.big_votes} · Small: ${cons.small_votes}`;
+    document.getElementById("consBigBar").style.width = `${bigPct}%`;
+    document.getElementById("consSmallBar").style.width = `${100 - bigPct}%`;
+    const tb = document.getElementById("tierBadge");
+    tb.textContent = cons.tier;
+    tb.className = "tier-badge " + (cons.tier === "Strong Lean" ? "tier-strong" : cons.tier === "Moderate" ? "tier-mod" : "tier-split");
+    document.getElementById("tipBox").textContent = `${cons.message} (Reminder: real outcomes are decided server-side — treat picks as experimental.)`;
+
+    // Scoreboard
+    document.getElementById("scoreTitle").textContent = `Live Accuracy — ${mInfo.name}`;
+    document.getElementById("scoreSaved").textContent = `${g.diag.n} draws saved`;
+    document.getElementById("kHit").textContent = st.hits;
+    document.getElementById("kPct").textContent = st.win_pct !== null ? `${st.win_pct}% win` : "warming up";
+    document.getElementById("kMiss").textContent = st.misses;
+    document.getElementById("kTot").textContent = `${st.total} graded`;
+    document.getElementById("kToday").textContent = st.today_total ? `${Math.round((st.today_hits / st.today_total) * 100)}%` : "—";
+    document.getElementById("kTodaySub").textContent = `${st.today_hits}/${st.today_total}`;
+    document.getElementById("kStreak").textContent = st.streak;
+    document.getElementById("kBest").textContent = `Best: ${st.best_streak}`;
+
+    const l10 = st.last10 || [];
+    document.getElementById("last10Strip").innerHTML = l10.length
+      ? l10.map((h) => `<span class="res-dot ${h === 1 ? "h" : "m"}">${h === 1 ? "✓" : "✕"}</span>`).join("")
+      : `<span style="font-size:11.5px;color:var(--muted);">Waiting for first graded round…</span>`;
+
+    const lv = st.lvl || { cur: 1, l1: 0, l2: 0, l3: 0, busts: 0 };
+    const hiTxt = st.hi_total ? ` · High-edge only: <strong>${st.hi_pct}%</strong> (${st.hi_hits}/${st.hi_total})` : "";
+    const zTxt = st.win_z !== null && st.win_z !== undefined ? ` · z=${st.win_z >= 0 ? "+" : ""}${st.win_z}` : "";
+    document.getElementById("lvlBox").innerHTML =
+      `3-Level (next <strong>L${lv.cur}</strong>): <span class="green-t">L1 ${lv.l1}</span> · <span class="green-t">L2 ${lv.l2}</span> · <span class="green-t">L3 ${lv.l3}</span> · <span class="red-t">Busts ${lv.busts}</span>${hiTxt}${zTxt}`;
+
+    // Latest 6 actual draws
+    document.getElementById("latestBalls").innerHTML = g.recent.slice(0, 6).map((r) =>
+      `<div class="ball-col">
+        <span class="num ${dCls(r.number)}">${r.number}</span>
+        <div class="ball-lbl ${r.size === "Big" ? "b" : "s"}">${r.size}</div>
+        <div class="ball-p">#${shortP(r.issue, 4)}</div>
+      </div>`
+    ).join("");
+
+    // Tab 2: Models Leaderboard (sorted by Wilson score for fair ranking of reliability vs sample size)
+    const ranked = (data.models || []).slice().sort((a, b) => {
+      const sa = g.stats[a.id] || {}, sb = g.stats[b.id] || {};
+      const wa = sa.wilson ?? 0, wb = sb.wilson ?? 0;
+      if (wb !== wa) return wb - wa;
+      const pa = sa.win_pct ?? -1, pb = sb.win_pct ?? -1;
+      return pb - pa;
+    });
+    document.getElementById("modelsList").innerHTML = ranked.map((m, idx) => {
+      const s = g.stats[m.id] || { total: 0, hits: 0, misses: 0, win_pct: null, last10: [] };
+      const np = g.current_preds[m.id];
+      const dots = (s.last10 || []).slice(-8).map((h) => `<span class="md ${h === 1 ? "h" : "m"}"></span>`).join("");
+      const isBase = m.id === "random";
+      return `<div class="model-row ${m.id === selModel ? "active" : ""}" data-m="${m.id}">
+        <div class="mr-left">
+          <div class="mr-name">#${idx + 1} ${m.name} ${isBase ? '<span class="chip chip-base">Baseline</span>' : ""} ${m.id === selModel ? '<span class="chip chip-hit" style="font-size:9px;padding:1px 5px;">Active</span>' : ""}</div>
+          <div class="mr-desc">${m.desc}</div>
+          <div style="margin-top:4px;display:flex;align-items:center;gap:6px;">
+            <span class="mini-dots">${dots}</span>
+            ${np ? `<span class="chip ${np.size === "Big" ? "chip-big" : "chip-small"}" style="font-size:9.5px;padding:1px 6px;">Next: ${np.size}</span>` : ""}
+          </div>
+        </div>
+        <div class="mr-right">
+          <div class="mr-pct ${s.win_pct !== null ? (s.win_pct >= 55 ? "green-t" : s.win_pct < 45 ? "red-t" : "") : ""}">${s.win_pct !== null ? s.win_pct + "%" : "—"}</div>
+          <div class="mr-hm">${s.hits}H / ${s.misses}M${s.win_z !== null && s.win_z !== undefined ? ` · z${s.win_z >= 0 ? "+" : ""}${s.win_z}` : ""}</div>
+        </div>
+      </div>`;
+    }).join("");
+    document.querySelectorAll(".model-row").forEach((row) => row.addEventListener("click", () => {
+      autoPickBest = false;
+      selModel = row.dataset.m;
+      render();
+      showToast(`Locked model: ${(data.models.find((x) => x.id === selModel) || {}).name || selModel}`);
+    }));
+
+    // Tab 3: Diagnostics + Frequency + Filtered History
+    document.getElementById("diagSpan").textContent = `${g.diag.days}d · ${g.diag.n} draws`;
+    document.getElementById("diagBox").innerHTML =
+      `<strong>${g.diag.verdict}</strong><br><span style="color:var(--muted);">Runs z-score: ${g.diag.runs_z ?? "—"} (|z| &lt; 1.96 means random) · Lag-1 corr: ${g.diag.lag1_corr ?? "—"} (≈ 0 means independent)</span>`;
+
+    const freq = g.freq || Array(10).fill(0);
+    const maxF = Math.max(...freq, 1);
+    const pctB = g.diag.n ? Math.round((g.diag.big / g.diag.n) * 100) : 0;
+    document.getElementById("freqSplit").textContent = `Big ${pctB}% (${g.diag.big}) · Small ${100 - pctB}% (${g.diag.small})`;
+    document.getElementById("freqBox").innerHTML = freq.map((c, d) => {
+      const h = Math.round((c / maxF) * 44) + (c ? 6 : 2);
+      const bg = d === 0 ? "linear-gradient(180deg,#a855f7,#f43f5e)" : d === 5 ? "linear-gradient(180deg,#a855f7,#10b981)" : (d % 2 ? "#10b981" : "#f43f5e");
+      return `<div class="fc"><div class="n">${c}</div><div class="bar" style="height:${h}px;background:${bg};opacity:${c ? 0.92 : 0.2};"></div><div class="d">${d}</div></div>`;
+    }).join("");
+
+    document.getElementById("histTitle").textContent = `${g.title} — ${mInfo.name}`;
+    const filtered = g.recent.filter((r) => {
+      const p = r.preds && r.preds[selModel];
+      if (histFilter === "hit") return p && p.hit === 1;
+      if (histFilter === "miss") return p && p.hit === 0;
+      return true;
+    });
+    document.getElementById("histCount").textContent = `${filtered.length} shown`;
+    document.getElementById("histBody").innerHTML = filtered.length
+      ? filtered.map((r) => {
+          const p = r.preds && r.preds[selModel];
+          const res = !p ? `<span class="chip chip-pend">Seed</span>` : p.hit === 1 ? `<span class="chip chip-hit">HIT</span>` : p.hit === 0 ? `<span class="chip chip-miss">MISS</span>` : `<span class="chip chip-pend">Wait</span>`;
+          return `<tr>
+            <td class="mono">${shortP(r.issue, 6)}</td>
+            <td><span class="num num-sm ${dCls(r.number)}">${r.number}</span></td>
+            <td><span class="chip ${r.size === "Big" ? "chip-big" : "chip-small"}">${r.size}</span></td>
+            <td>${p ? `<span class="chip ${p.s === "Big" ? "chip-big" : "chip-small"}">${p.s}</span>` : "—"}</td>
+            <td>${res}</td>
+          </tr>`;
+        }).join("")
+      : `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:16px;">No matching rounds yet.</td></tr>`;
+  }
+
+  function tickTimers() {
+    if (!data || !data.games) return;
+    const now = Date.now() + serverOffsetMs;
+    const g = data.games[selGame];
+    if (g) {
+      const left = g.period_ms - (now % g.period_ms);
+      const t = document.getElementById("timer");
+      t.textContent = fmtTime(left);
+      t.classList.toggle("urgent", left <= 6000);
+      const f = document.getElementById("pFill");
+      f.style.width = `${(left / g.period_ms) * 100}%`;
+      f.classList.toggle("urgent", left <= 6000);
+    }
+    for (const [gid, gd] of Object.entries(data.games)) {
+      const el = document.querySelector(`[data-t="${gid}"]`);
+      if (el) {
+        const left = gd.period_ms - (now % gd.period_ms);
+        el.textContent = fmtTime(left);
+        el.classList.toggle("urgent", left <= 6000);
+      }
+    }
+  }
+
+  document.getElementById("autoPickBtn").addEventListener("click", () => {
+    autoPickBest = !autoPickBest;
+    render();
+    showToast(autoPickBest ? "Auto #1 ON — following best live model" : "Auto #1 OFF — manual lock");
+  });
+
+  // Tabs
+  document.querySelectorAll(".tab-btn").forEach((b) => b.addEventListener("click", () => {
+    document.querySelectorAll(".tab-btn").forEach((x) => x.classList.toggle("active", x === b));
+    document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.id === "page-" + b.dataset.tab));
+  }));
+
+  // History filters
+  document.querySelectorAll(".fpill").forEach((b) => b.addEventListener("click", () => {
+    histFilter = b.dataset.f;
+    document.querySelectorAll(".fpill").forEach((x) => x.classList.toggle("active", x === b));
+    render();
+  }));
+
+  pull();
+  setInterval(pull, 2000);
+  setInterval(tickTimers, 250);
+})();
+</script>
+</body>
+</html>
