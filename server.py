@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-WinGo 24/7 Live Collector, 17-Model Predictor & Honest Accuracy Tracker.
+WinGo 24/7 Live Collector, 100-Model Predictor & Honest Accuracy Tracker.
 Pure Python stdlib — zero external dependencies.
 Runs on http://127.0.0.1:8787 and persists all draws & locked pre-draw predictions to SQLite.
 """
@@ -13,7 +13,6 @@ import os
 import sqlite3
 import threading
 import time
-import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -39,44 +38,88 @@ GAMES = [
     {"id": "WinGo_5M",  "label": "5M",  "title": "WinGo 5M",  "period_ms": 300_000,
      "url": "https://draw.ar-lottery01.com/WinGo/WinGo_5M/GetHistoryIssuePage.json"},
 ]
-GAME_MAP = {g["id"]: g for g in GAMES}
 
-BASE_MODELS = [
-    "markov1", "markov2", "markov3", "ngram", "digit2size",
-    "dragon", "mirror", "streak_flip", "sum_rule", "parity_oeo",
-    "chop_trend", "balance", "momentum", "logreg", "knn_seq", "knn_multi", "exp_smooth",
-    "exp_decay13", "maj3", "maj5",
-]
 
-ALL_MODELS = [
-    {"id": "top5_vote",   "name": "Top-5 Vote",   "desc": "Weighted majority of only the top 5 live-performing models (prunes weak ones)"},
-    {"id": "auto_best",   "name": "Auto Best",    "desc": "Follows the highest-scoring live model (excluding Random) on this period"},
-    {"id": "meta_hedge",  "name": "Meta Hedge",   "desc": "Self-weighting ensemble across all 20 base models"},
-    {"id": "meta_bayes",  "name": "Meta Bayes",   "desc": "Bayesian model averaging scored by rolling log-loss"},
-    {"id": "knn_multi",   "name": "kNN Multi",    "desc": "Multi-scale kNN averaging windows 4, 6 & 8 draws"},
-    {"id": "knn_seq",     "name": "kNN Pattern",  "desc": "Finds k=7 closest past 6-draw windows by similarity"},
-    {"id": "exp_smooth",  "name": "EMA Cross",    "desc": "Fast vs slow exponential smoothing trend crossover"},
-    {"id": "exp_decay13", "name": "Decay 1.3x",   "desc": "Last-15 draws weighted 1.3^(k-i) (from AI Panel file)"},
-    {"id": "maj3",        "name": "Last-3 Maj",   "desc": "Majority of last 3 draws (from 3LEVEL file)"},
-    {"id": "maj5",        "name": "Last-5 Maj",   "desc": "Majority of last 5 draws (from System file)"},
-    {"id": "logreg",      "name": "ML LogReg",    "desc": "Online L2 Logistic Regression (SGD on 12 features)"},
-    {"id": "ngram",       "name": "N-Gram",       "desc": "Matches 5->4->3->2 step sequence across full DB"},
-    {"id": "markov3",     "name": "Markov-3",     "desc": "3rd-order Big/Small transition"},
-    {"id": "markov2",     "name": "Markov-2",     "desc": "2nd-order Big/Small transition"},
-    {"id": "markov1",     "name": "Markov-1",     "desc": "1st-order Big/Small transition"},
-    {"id": "digit2size",  "name": "Digit->Size",  "desc": "Previous digit 0-9 -> next Big/Small"},
-    {"id": "dragon",      "name": "Dragon",       "desc": "Rides active streaks (trend following)"},
-    {"id": "mirror",      "name": "Mirror",       "desc": "Ping-pong alternation & symmetry detector"},
-    {"id": "streak_flip", "name": "Streak Flip",  "desc": "Bets opposite after long streaks"},
-    {"id": "sum_rule",    "name": "Sum Rule",     "desc": "Last-3 digit sum threshold transition"},
-    {"id": "parity_oeo",  "name": "OEO Parity",   "desc": "Odd/Even 2-step parity transition"},
-    {"id": "chop_trend",  "name": "Chop/Trend",   "desc": "Adapts to alternation vs repeat regimes"},
-    {"id": "balance",     "name": "Balance",      "desc": "Balances Big vs Small across 12/36/120/all"},
-    {"id": "momentum",    "name": "Momentum",     "desc": "Recent weighted Big/Small lean"},
-    {"id": "random",      "name": "Random",       "desc": "Fair coin-flip baseline for honest comparison"},
-]
+def build_model_catalog() -> List[Dict]:
+    models: List[Dict] = []
 
+    def add(mid: str, name: str, fam: str, desc: str):
+        models.append({"id": mid, "name": name, "family": fam, "desc": desc})
+
+    # 1. Markov (15)
+    for order in (1, 2, 3, 4, 5):
+        for alpha in (0.5, 1.5, 3.0):
+            tag = str(alpha).replace(".", "")
+            add(f"mk{order}_a{tag}", f"Markov-{order} (s={alpha})", "Markov",
+                f"{order}-step Big/Small transition, smoothing={alpha}")
+
+    # 2. N-Gram (10)
+    for L in (2, 3, 4, 5, 6):
+        add(f"ng{L}_u", f"NGram-{L} Unif", "NGram", f"Exact {L}-step sequence match (uniform weight)")
+        add(f"ng{L}_r", f"NGram-{L} Rec", "NGram", f"Exact {L}-step sequence match (recency weighted)")
+
+    # 3. EMA Crossovers (10)
+    ema_pairs = [(3, 10), (4, 15), (5, 20), (6, 30), (8, 40)]
+    for f, s in ema_pairs:
+        add(f"ema_tr_{f}_{s}", f"EMA Trend {f}/{s}", "EMA", f"Trend-follow EMA({f}) vs EMA({s})")
+        add(f"ema_rv_{f}_{s}", f"EMA Rev {f}/{s}", "EMA", f"Mean-revert EMA({f}) vs EMA({s})")
+
+    # 4. Majority Windows (10)
+    for w in (3, 5, 7, 9, 11, 13, 15, 19, 25, 35):
+        add(f"maj{w}", f"Maj-{w}", "Majority", f"Follows majority of last {w} draws")
+
+    # 5. Cold Balance / Mean-Reversion (10)
+    for w in (6, 10, 14, 20, 30, 45, 60, 90, 120, 0):
+        lbl = "All" if w == 0 else str(w)
+        add(f"bal_{lbl.lower()}", f"Balance-{lbl}", "Balance", f"Reverts Big/Small imbalance over {'all' if w == 0 else f'last {w}'} draws")
+
+    # 6. Streak Dragon / Flip (10)
+    for th in (2, 3, 4, 5, 6):
+        add(f"dragon{th}", f"Dragon-{th}", "Streak", f"Rides streak once length >= {th}")
+        add(f"flip{th}", f"Flip-{th}", "Streak", f"Flips opposite once streak >= {th}")
+
+    # 7. Decay & RSI (10)
+    for d in (1.05, 1.10, 1.15, 1.20, 1.30, 1.40):
+        tag = str(d).replace(".", "")
+        add(f"dec_{tag}", f"Decay {d}x", "Momentum", f"Recency decay {d}^k over last 20 draws")
+    for rw in (6, 10, 14, 21):
+        add(f"rsi_{rw}", f"RSI-{rw}", "Momentum", f"Size RSI({rw}) mean-reversion")
+
+    # 8. Rules / Digit / Parity / Mirror (10)
+    add("digit2size", "Digit->Size", "Rules", "Previous digit 0-9 -> next Big/Small")
+    add("digit_mod3", "Digit Mod-3", "Rules", "Digit mod 3 -> next Big/Small")
+    add("sum2_rule",  "Sum-2 Rule", "Rules", "Last 2 digit sum threshold transition")
+    add("sum3_rule",  "Sum-3 Rule", "Rules", "Last 3 digit sum >= 14 transition")
+    add("sum4_rule",  "Sum-4 Rule", "Rules", "Last 4 digit sum >= 18 transition")
+    add("parity1",    "Parity-1", "Rules", "Last Odd/Even -> next Big/Small")
+    add("parity2",    "Parity-2", "Rules", "Last 2 Odd/Even -> next Big/Small")
+    add("mirror3",    "Mirror-3", "Rules", "Ping-pong alternation run >= 3")
+    add("mirror4",    "Mirror-4", "Rules", "4-draw palindrome symmetry rule")
+    add("chop_trend", "Chop/Trend", "Rules", "Switch-rate regime detector (last 18)")
+
+    # 9. kNN Similarity (8)
+    for wk, kk in ((3, 5), (4, 5), (4, 9), (5, 7), (6, 7), (6, 11), (8, 9), (8, 13)):
+        add(f"knn_w{wk}k{kk}", f"kNN w{wk}/k{kk}", "kNN", f"k={kk} closest {wk}-draw windows")
+
+    # 10. Online ML (4)
+    add("lr_s1", "LogReg Fast", "ML", "Online Logistic Regression (lr=0.12)")
+    add("lr_s2", "LogReg Mid",  "ML", "Online Logistic Regression (lr=0.06)")
+    add("lr_s3", "LogReg Slow", "ML", "Online Logistic Regression (lr=0.025)")
+    add("perc",  "Perceptron",  "ML", "Online linear perceptron classifier")
+
+    # 11. Meta / Baseline (3) -> Total = 100!
+    add("meta_hedge", "Meta Hedge", "Meta", "Online Hedge weighted vote over base models")
+    add("meta_bayes", "Meta Bayes", "Meta", "Bayesian log-loss weighted average")
+    add("random",     "Random",     "Meta", "Fair coin-flip baseline for comparison")
+
+    assert len(models) == 100, f"Expected 100 models, got {len(models)}"
+    return models
+
+
+ALL_MODELS = build_model_catalog()
 MODEL_ORDER = [m["id"] for m in ALL_MODELS]
+BASE_MODELS = [m["id"] for m in ALL_MODELS if m["family"] != "Meta"]
+
 STATE_LOCK = threading.Lock()
 RUNTIME_STATUS: Dict[str, Dict] = {
     g["id"]: {"last_sync": 0.0, "last_error": None, "current_period": None, "latest_issue": None}
@@ -108,8 +151,7 @@ def logit(p: float) -> float:
 
 def sigmoid(x: float) -> float:
     if x >= 0:
-        z = math.exp(-min(x, 30.0))
-        return 1.0 / (1.0 + z)
+        return 1.0 / (1.0 + math.exp(-min(x, 30.0)))
     z = math.exp(max(x, -30.0))
     return z / (1.0 + z)
 
@@ -117,8 +159,7 @@ def sigmoid(x: float) -> float:
 def add_period(issue: str, delta: int) -> str:
     if not issue.isdigit():
         return issue
-    val = int(issue) + delta
-    return str(max(0, val)).zfill(len(issue))
+    return str(max(0, int(issue) + delta)).zfill(len(issue))
 
 
 def stable_hash(text: str) -> int:
@@ -127,6 +168,16 @@ def stable_hash(text: str) -> int:
 
 def utc_today_key() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%d")
+
+
+def wilson_score(hits: int, total: int, z: float = 0.85) -> float:
+    if total <= 0:
+        return 0.0
+    p = hits / total
+    denom = 1.0 + (z * z) / total
+    center = p + (z * z) / (2.0 * total)
+    margin = z * math.sqrt((p * (1.0 - p) + (z * z) / (4.0 * total)) / total)
+    return (center - margin) / denom
 
 
 def init_db() -> sqlite3.Connection:
@@ -176,279 +227,240 @@ def fetch_digits(conn: sqlite3.Connection, game_id: str) -> List[Tuple[str, int,
     return [(r[0], int(r[1]), r[2]) for r in rows]
 
 
-def compute_base_probs(digits: List[int], sizes: List[int], ln: int, lr_w: List[float]) -> Tuple[Dict[str, float], List[float]]:
+def compute_97_base(digits: List[int], sizes: List[int], ln: int,
+                    lr_w1: List[float], lr_w2: List[float], lr_w3: List[float], perc_w: List[float]) -> Tuple[Dict[str, float], List[float]]:
+    out: Dict[str, float] = {}
     last_d = digits[ln - 1]
     last_s = sizes[ln - 1]
-    prev2 = sizes[ln - 2] if ln >= 2 else -1
-    prev3 = sizes[ln - 3] if ln >= 3 else -1
 
-    m1_b = m1_s = 0
-    m2_b = m2_s = 0
-    m3_b = m3_s = 0
-    d2_b = d2_s = 0
+    # 1. Markov orders 1..5
+    mk_counts = {o: [0, 0] for o in (1, 2, 3, 4, 5)}
+    for o in (1, 2, 3, 4, 5):
+        if ln > o:
+            tgt = sizes[ln - o:ln]
+            b = s = 0
+            for i in range(ln - o):
+                if sizes[i:i + o] == tgt:
+                    if sizes[i + o]:
+                        b += 1
+                    else:
+                        s += 1
+            mk_counts[o] = [b, s]
+        b, s = mk_counts[o]
+        for alpha in (0.5, 1.5, 3.0):
+            tag = str(alpha).replace(".", "")
+            out[f"mk{o}_a{tag}"] = clamp_p((b + alpha) / (b + s + 2.0 * alpha))
 
-    big_all = big_12 = big_36 = big_120 = 0
-    w_big = w_tot = 0.0
-    switches = switch_den = 0
+    # 2. N-Gram 2..6 (uniform + recency)
+    for L in (2, 3, 4, 5, 6):
+        bu = su = br = sr = 0.0
+        if ln > L:
+            tgt = sizes[ln - L:ln]
+            lim = ln - L
+            for i in range(lim):
+                if sizes[i:i + L] == tgt:
+                    rw = 0.4 + 0.6 * (i / max(1, lim))
+                    if sizes[i + L]:
+                        bu += 1.0
+                        br += rw
+                    else:
+                        su += 1.0
+                        sr += rw
+        out[f"ng{L}_u"] = clamp_p((bu + 1.0) / (bu + su + 2.0))
+        out[f"ng{L}_r"] = clamp_p((br + 1.0) / (br + sr + 2.0))
 
-    mom_start = max(0, ln - 24)
-    chop_start = max(1, ln - 18)
+    # 3. EMA crossovers (fast/slow)
+    for f, s in ((3, 10), (4, 15), (5, 20), (6, 30), (8, 40)):
+        af = 2.0 / (f + 1.0)
+        as_ = 2.0 / (s + 1.0)
+        ef = es = 0.5
+        for i in range(max(0, ln - s * 3), ln):
+            x = float(sizes[i])
+            ef = af * x + (1.0 - af) * ef
+            es = as_ * x + (1.0 - as_) * es
+        diff = (ef - es) * 0.9
+        out[f"ema_tr_{f}_{s}"] = clamp_p(0.5 + diff)
+        out[f"ema_rv_{f}_{s}"] = clamp_p(0.5 - diff)
 
-    for i in range(ln):
-        s = sizes[i]
-        big_all += s
-        if i >= ln - 12:
-            big_12 += s
-        if i >= ln - 36:
-            big_36 += s
-        if i >= ln - 120:
-            big_120 += s
-        if i >= mom_start:
-            w = 1.0 + (i - mom_start) / 12.0
-            w_big += s * w
-            w_tot += w
-        if i >= chop_start:
-            if s != sizes[i - 1]:
-                switches += 1
-            switch_den += 1
-        if i < ln - 1:
-            nxt = sizes[i + 1]
-            if s == last_s:
-                if nxt:
-                    m1_b += 1
-                else:
-                    m1_s += 1
-            if digits[i] == last_d:
-                if nxt:
-                    d2_b += 1
-                else:
-                    d2_s += 1
-            if i >= 1 and prev2 != -1 and sizes[i - 1] == prev2 and s == last_s:
-                if nxt:
-                    m2_b += 1
-                else:
-                    m2_s += 1
-            if i >= 2 and prev3 != -1 and sizes[i - 2] == prev3 and sizes[i - 1] == prev2 and s == last_s:
-                if nxt:
-                    m3_b += 1
-                else:
-                    m3_s += 1
+    # 4. Majority windows
+    for w in (3, 5, 7, 9, 11, 13, 15, 19, 25, 35):
+        sl = sizes[max(0, ln - w):ln]
+        out[f"maj{w}"] = clamp_p((sum(sl) + 1.0) / (len(sl) + 2.0)) if sl else 0.5
 
-    # N-Gram 5 -> 4 -> 3 -> 2
-    ng_b = ng_s = 0.0
-    ng_found = False
-    for L in (5, 4, 3, 2):
-        if ln <= L:
-            continue
-        target = sizes[ln - L:ln]
-        wb = ws = 0.0
-        hits = 0
-        limit = ln - L
-        for i in range(limit):
-            if sizes[i:i + L] == target:
-                hits += 1
-                rw = 0.5 + 0.5 * (i / max(1, limit))
-                if sizes[i + L] == 1:
-                    wb += rw
-                else:
-                    ws += rw
-        if hits >= 1:
-            ng_b, ng_s = wb, ws
-            ng_found = True
-            break
+    # 5. Cold Balance
+    for w in (6, 10, 14, 20, 30, 45, 60, 90, 120, 0):
+        sl = sizes if w == 0 else sizes[max(0, ln - w):ln]
+        lbl = "all" if w == 0 else str(w)
+        r = sum(sl) / len(sl) if sl else 0.5
+        out[f"bal_{lbl}"] = clamp_p(0.5 + (0.5 - r) * 0.85)
 
-    # Streak
+    # 6. Streak Dragon & Flip
     streak = 0
     for i in range(ln - 1, -1, -1):
         if sizes[i] == last_s:
             streak += 1
         else:
             break
+    for th in (2, 3, 4, 5, 6):
+        if streak >= th:
+            edge = min(0.28, 0.08 + (streak - th) * 0.05)
+            out[f"dragon{th}"] = clamp_p(0.5 + edge if last_s else 0.5 - edge)
+            out[f"flip{th}"] = clamp_p(0.5 - edge if last_s else 0.5 + edge)
+        else:
+            out[f"dragon{th}"] = 0.52 if last_s else 0.48
+            out[f"flip{th}"] = 0.48 if last_s else 0.52
 
-    # Mirror / Ping-Pong & palindrome block
+    # 7. Decay & RSI
+    lb = min(20, ln)
+    for d in (1.05, 1.10, 1.15, 1.20, 1.30, 1.40):
+        bw = sw = 0.0
+        for idx in range(lb):
+            w = d ** (lb - idx)
+            if sizes[ln - 1 - idx]:
+                bw += w
+            else:
+                sw += w
+        tag = str(d).replace(".", "")
+        out[f"dec_{tag}"] = clamp_p(bw / (bw + sw)) if (bw + sw) > 0 else 0.5
+
+    for rw in (6, 10, 14, 21):
+        sl = sizes[max(0, ln - rw):ln]
+        if len(sl) >= 2:
+            avg_up = sum(sl) / len(sl)
+            out[f"rsi_{rw}"] = clamp_p(0.5 + (0.5 - avg_up) * 0.7)
+        else:
+            out[f"rsi_{rw}"] = 0.5
+
+    # 8. Rules
+    def trans_prob(cond_fn) -> float:
+        b = s = 0
+        for i in range(ln - 1):
+            if cond_fn(i):
+                if sizes[i + 1]:
+                    b += 1
+                else:
+                    s += 1
+        return clamp_p((b + 1.5) / (b + s + 3.0))
+
+    out["digit2size"] = trans_prob(lambda i: digits[i] == last_d)
+    lm3 = last_d % 3
+    out["digit_mod3"] = trans_prob(lambda i: digits[i] % 3 == lm3)
+
+    if ln >= 2:
+        ls2 = 1 if (digits[ln - 1] + digits[ln - 2]) >= 9 else 0
+        b = s = 0
+        for i in range(1, ln - 1):
+            if (1 if (digits[i] + digits[i - 1]) >= 9 else 0) == ls2:
+                if sizes[i + 1]:
+                    b += 1
+                else:
+                    s += 1
+        out["sum2_rule"] = clamp_p((b + 1.5) / (b + s + 3.0))
+    else:
+        out["sum2_rule"] = 0.5
+
+    if ln >= 3:
+        ls3 = 1 if (digits[ln - 1] + digits[ln - 2] + digits[ln - 3]) >= 14 else 0
+        b = s = 0
+        for i in range(2, ln - 1):
+            if (1 if (digits[i] + digits[i - 1] + digits[i - 2]) >= 14 else 0) == ls3:
+                if sizes[i + 1]:
+                    b += 1
+                else:
+                    s += 1
+        out["sum3_rule"] = clamp_p((b + 1.5) / (b + s + 3.0))
+    else:
+        out["sum3_rule"] = 0.5
+
+    if ln >= 4:
+        ls4 = 1 if (digits[ln - 1] + digits[ln - 2] + digits[ln - 3] + digits[ln - 4]) >= 18 else 0
+        b = s = 0
+        for i in range(3, ln - 1):
+            if (1 if (digits[i] + digits[i - 1] + digits[i - 2] + digits[i - 3]) >= 18 else 0) == ls4:
+                if sizes[i + 1]:
+                    b += 1
+                else:
+                    s += 1
+        out["sum4_rule"] = clamp_p((b + 1.5) / (b + s + 3.0))
+    else:
+        out["sum4_rule"] = 0.5
+
+    p1 = last_d % 2
+    out["parity1"] = trans_prob(lambda i: digits[i] % 2 == p1)
+    if ln >= 2:
+        p2 = digits[ln - 2] % 2
+        b = s = 0
+        for i in range(1, ln - 1):
+            if digits[i] % 2 == p1 and digits[i - 1] % 2 == p2:
+                if sizes[i + 1]:
+                    b += 1
+                else:
+                    s += 1
+        out["parity2"] = clamp_p((b + 1.5) / (b + s + 3.0))
+    else:
+        out["parity2"] = 0.5
+
     alt_len = 1
     for i in range(ln - 1, 0, -1):
         if sizes[i] != sizes[i - 1]:
             alt_len += 1
         else:
             break
-    mirror_target = 1 - last_s
-    mirror_strong = alt_len >= 3
-    if ln >= 4:
-        a, b, c, d = sizes[ln - 4], sizes[ln - 3], sizes[ln - 2], last_s
-        if b == c and a != d:
-            mirror_target = a
-            mirror_strong = True
-    p_mirror = (0.66 if mirror_target == 1 else 0.34) if mirror_strong else (0.54 if mirror_target == 1 else 0.46)
+    out["mirror3"] = (0.34 if last_s else 0.66) if alt_len >= 3 else (0.46 if last_s else 0.54)
+    if ln >= 4 and sizes[ln - 3] == sizes[ln - 2] and sizes[ln - 4] != last_s:
+        out["mirror4"] = 0.68 if sizes[ln - 4] else 0.32
+    else:
+        out["mirror4"] = 0.48 if last_s else 0.52
 
-    # Dragon trend rider
-    p_dragon = clamp_p(0.52 + min(streak - 1, 4) * 0.065) if last_s == 1 else clamp_p(0.48 - min(streak - 1, 4) * 0.065)
+    chop_start = max(1, ln - 18)
+    sw = sum(1 for i in range(chop_start, ln) if sizes[i] != sizes[i - 1])
+    sw_rate = sw / max(1, ln - chop_start)
+    out["chop_trend"] = clamp_p(0.5 - (sw_rate - 0.5) * 0.65) if last_s else clamp_p(0.5 + (sw_rate - 0.5) * 0.65)
 
-    # Streak Flip (mean reversion)
-    p_flip = clamp_p(0.47 - max(0, streak - 1) * 0.08) if last_s == 1 else clamp_p(0.53 + max(0, streak - 1) * 0.08)
-
-    # Sum rule (last-3 sum >= 14)
-    sum_b = sum_s = 0
-    last_sum_bin = 1 if (ln >= 3 and (digits[ln - 1] + digits[ln - 2] + digits[ln - 3]) >= 14) else (1 if last_d >= 5 else 0)
-    for i in range(2, ln - 1):
-        sb = 1 if (digits[i] + digits[i - 1] + digits[i - 2]) >= 14 else 0
-        if sb == last_sum_bin:
-            if sizes[i + 1] == 1:
-                sum_b += 1
+    # 9. kNN (8 configs)
+    for wk, kk in ((3, 5), (4, 5), (4, 9), (5, 7), (6, 7), (6, 11), (8, 9), (8, 13)):
+        if ln <= wk + 3:
+            out[f"knn_w{wk}k{kk}"] = 0.5
+            continue
+        lim = ln - wk
+        sc = max(0, lim - 180)
+        dists = []
+        for i in range(sc, lim):
+            sq = 0.0
+            for j in range(wk):
+                dd = (digits[i + j] - digits[ln - wk + j]) / 9.0
+                dv = sizes[i + j] - sizes[ln - wk + j]
+                sq += dd * dd * 0.65 + dv * dv * 1.35
+            dists.append((sq, sizes[i + wk]))
+        dists.sort(key=lambda x: x[0])
+        wb = ws = 0.0
+        for sq, ns in dists[:kk]:
+            w = 1.0 / (0.2 + sq)
+            if ns:
+                wb += w
             else:
-                sum_s += 1
-    p_sum = clamp_p((sum_b + 1.5) / (sum_b + sum_s + 3.0))
+                ws += w
+        out[f"knn_w{wk}k{kk}"] = clamp_p((wb + 1.0) / (wb + ws + 2.0))
 
-    # OEO / EEO parity transition
-    p1 = last_d % 2
-    p2 = (digits[ln - 2] % 2) if ln >= 2 else -1
-    par_b = par_s = 0
-    for i in range(1, ln - 1):
-        if (digits[i] % 2) == p1 and (p2 == -1 or (digits[i - 1] % 2) == p2):
-            if sizes[i + 1] == 1:
-                par_b += 1
-            else:
-                par_s += 1
-    p_parity = clamp_p((par_b + 1.5) / (par_b + par_s + 3.0))
-
-    # Chop/Trend regime
-    sw_rate = (switches / switch_den) if switch_den >= 4 else 0.5
-    chop_edge = (sw_rate - 0.5) * 0.6
-    p_chop = clamp_p(0.5 - chop_edge) if last_s == 1 else clamp_p(0.5 + chop_edge)
-
-    # Multi-window balance
-    r12 = big_12 / min(ln, 12)
-    r36 = big_36 / min(ln, 36)
-    r120 = big_120 / min(ln, 120)
-    r_all = big_all / ln
-    p_bal = clamp_p(0.5 + (0.5 - (0.35 * r12 + 0.30 * r36 + 0.20 * r120 + 0.15 * r_all)) * 0.75)
-
-    p_mom = clamp_p((w_big + 1.5) / (w_tot + 3.0)) if w_tot > 0 else 0.5
-
-    # Features for online Logistic Regression (12 features)
+    # 10. Online ML features & predictions
     def sat(off: int) -> float:
-        return (1.0 if sizes[ln - off] == 1 else -1.0) if ln - off >= 0 else 0.0
+        return (1.0 if sizes[ln - off] else -1.0) if ln - off >= 0 else 0.0
 
     sum3 = ((digits[ln - 1] + digits[ln - 2] + digits[ln - 3]) / 27.0 - 0.5) * 2.0 if ln >= 3 else 0.0
+    r12 = sum(sizes[max(0, ln - 12):ln]) / min(ln, 12)
     feats = [
-        1.0,
-        sat(1), sat(2), sat(3), sat(4), sat(5),
-        (last_d - 4.5) / 4.5,
-        1.0 if p1 == 1 else -1.0,
-        min(streak, 6) / 6.0 * (1.0 if last_s == 1 else -1.0),
-        sum3,
-        (sw_rate - 0.5) * 2.0,
-        (r12 - 0.5) * 2.0,
+        1.0, sat(1), sat(2), sat(3), sat(4), sat(5),
+        (last_d - 4.5) / 4.5, 1.0 if p1 else -1.0,
+        min(streak, 6) / 6.0 * (1.0 if last_s else -1.0),
+        sum3, (sw_rate - 0.5) * 2.0, (r12 - 0.5) * 2.0,
     ]
-    z = sum(lr_w[j] * feats[j] for j in range(len(feats)))
-    p_lr = clamp_p(sigmoid(z))
+    out["lr_s1"] = clamp_p(sigmoid(sum(lr_w1[j] * feats[j] for j in range(12))))
+    out["lr_s2"] = clamp_p(sigmoid(sum(lr_w2[j] * feats[j] for j in range(12))))
+    out["lr_s3"] = clamp_p(sigmoid(sum(lr_w3[j] * feats[j] for j in range(12))))
+    pz = sum(perc_w[j] * feats[j] for j in range(12))
+    out["perc"] = clamp_p(0.62 if pz >= 0 else 0.38)
 
-    # kNN Sequence Matcher (k=7 closest past 6-draw windows by normalized digit + size distance)
-    p_knn = 0.5
-    win_k = 6
-    if ln > win_k + 3:
-        cur_vec = [(digits[ln - win_k + j] / 9.0, float(sizes[ln - win_k + j])) for j in range(win_k)]
-        dists = []
-        limit_knn = ln - win_k
-        scan_start = max(0, limit_knn - 260)  # cap window for fast mobile polling
-        for i in range(scan_start, limit_knn):
-            dist_sq = 0.0
-            for j in range(win_k):
-                dd = (digits[i + j] / 9.0) - cur_vec[j][0]
-                ds = float(sizes[i + j]) - cur_vec[j][1]
-                dist_sq += dd * dd * 0.7 + ds * ds * 1.3
-            dists.append((dist_sq, sizes[i + win_k]))
-        dists.sort(key=lambda x: x[0])
-        top_k = dists[:7]
-        wb_k = ws_k = 0.0
-        for d_sq, nxt_s in top_k:
-            w = 1.0 / (0.25 + d_sq)
-            if nxt_s == 1:
-                wb_k += w
-            else:
-                ws_k += w
-        p_knn = clamp_p((wb_k + 1.0) / (wb_k + ws_k + 2.0))
-
-    # Multi-scale kNN ensemble (windows 4, 6, 8 with k=5, 9, 13)
-    knn_multi_parts = []
-    for wk, kk in ((4, 5), (6, 9), (8, 13)):
-        if ln <= wk + 4:
-            continue
-        cv = [(digits[ln - wk + j] / 9.0, float(sizes[ln - wk + j])) for j in range(wk)]
-        lim = ln - wk
-        sc_start = max(0, lim - 240)
-        ds_list = []
-        for i in range(sc_start, lim):
-            dist_sq = 0.0
-            for j in range(wk):
-                dd = (digits[i + j] / 9.0) - cv[j][0]
-                ds = float(sizes[i + j]) - cv[j][1]
-                dist_sq += dd * dd * 0.65 + ds * ds * 1.35
-            ds_list.append((dist_sq, sizes[i + wk]))
-        ds_list.sort(key=lambda x: x[0])
-        wb_m = ws_m = 0.0
-        for d_sq, ns in ds_list[:kk]:
-            w = 1.0 / (0.2 + d_sq)
-            if ns == 1:
-                wb_m += w
-            else:
-                ws_m += w
-        knn_multi_parts.append((wb_m + 1.0) / (wb_m + ws_m + 2.0))
-    p_knn_multi = clamp_p(sum(knn_multi_parts) / len(knn_multi_parts)) if knn_multi_parts else 0.5
-
-    # EMA Crossover (fast alpha=0.30 vs slow alpha=0.09)
-    ema_fast = 0.5
-    ema_slow = 0.5
-    ema_start = max(0, ln - 60)
-    for i in range(ema_start, ln):
-        x = float(sizes[i])
-        ema_fast = 0.30 * x + 0.70 * ema_fast
-        ema_slow = 0.09 * x + 0.91 * ema_slow
-    p_ema = clamp_p(0.5 + (ema_fast - ema_slow) * 0.85)
-
-    # Extracted from uploaded files (honest probabilities, no fake 100% confidence)
-    # 1) Decay 1.3x over last 15 draws (from AI Panel file)
-    lb = min(15, ln)
-    d13_b = d13_s = 0.0
-    for idx in range(lb):
-        w = 1.3 ** (lb - idx)
-        if sizes[ln - 1 - idx] == 1:
-            d13_b += w
-        else:
-            d13_s += w
-    p_d13 = clamp_p(d13_b / (d13_b + d13_s)) if (d13_b + d13_s) > 0 else 0.5
-
-    # 2) Last-3 Majority (from 3LEVEL file)
-    l3_win = sizes[max(0, ln - 3):ln]
-    p_maj3 = clamp_p((sum(l3_win) + 1.0) / (len(l3_win) + 2.0)) if l3_win else 0.5
-
-    # 3) Last-5 Majority (from System file)
-    l5_win = sizes[max(0, ln - 5):ln]
-    p_maj5 = clamp_p((sum(l5_win) + 1.0) / (len(l5_win) + 2.0)) if l5_win else 0.5
-
-    probs = {
-        "markov1":     clamp_p((m1_b + 1.5) / (m1_b + m1_s + 3.0)),
-        "markov2":     clamp_p((m2_b + 1.5) / (m2_b + m2_s + 3.0)),
-        "markov3":     clamp_p((m3_b + 1.5) / (m3_b + m3_s + 3.0)),
-        "ngram":       clamp_p((ng_b + 1.2) / (ng_b + ng_s + 2.4)) if ng_found else 0.5,
-        "digit2size":  clamp_p((d2_b + 1.5) / (d2_b + d2_s + 3.0)),
-        "dragon":      p_dragon,
-        "mirror":      p_mirror,
-        "streak_flip": p_flip,
-        "sum_rule":    p_sum,
-        "parity_oeo":  p_parity,
-        "chop_trend":  p_chop,
-        "balance":     p_bal,
-        "momentum":    p_mom,
-        "logreg":      p_lr,
-        "knn_seq":     p_knn,
-        "knn_multi":   p_knn_multi,
-        "exp_smooth":  p_ema,
-        "exp_decay13": p_d13,
-        "maj3":        p_maj3,
-        "maj5":        p_maj5,
-    }
-    return probs, feats
+    return out, feats
 
 
 def pick_color_and_digit(digits: List[int], pred_size: str, issue: str) -> Tuple[str, int]:
@@ -457,165 +469,98 @@ def pick_color_and_digit(digits: List[int], pred_size: str, issue: str) -> Tuple
         return "Green", 5
     last_d = digits[-1]
     last_c = get_color(last_d)
-    g_after = r_after = g_tot = r_tot = 0
+    ga = ra = gt = rt = 0
     freq = [0] * 10
-    d_next = [0] * 10
+    dn = [0] * 10
     for i, d in enumerate(digits):
         freq[d] += 1
         if i >= n - 30:
             if get_color(d) == "Green":
-                g_tot += 1
+                gt += 1
             else:
-                r_tot += 1
+                rt += 1
         if i < n - 1:
             if get_color(d) == last_c:
                 if get_color(digits[i + 1]) == "Green":
-                    g_after += 1
+                    ga += 1
                 else:
-                    r_after += 1
+                    ra += 1
             if d == last_d:
-                d_next[digits[i + 1]] += 1
-    p_green = 0.55 * ((g_after + 1.5) / (g_after + r_after + 3.0)) + 0.45 * ((r_tot + 1.5) / (g_tot + r_tot + 3.0))
-    pred_color = "Green" if p_green >= 0.5 else "Red"
+                dn[digits[i + 1]] += 1
+    pg = 0.55 * ((ga + 1.5) / (ga + ra + 3.0)) + 0.45 * ((rt + 1.5) / (gt + rt + 3.0))
+    col = "Green" if pg >= 0.5 else "Red"
     max_f = max(freq) or 1
     seed = stable_hash(f"{issue}:{n}")
-    candidates = []
-    for d in range(10):
-        score = (
-            d_next[d] * 1.6
-            + (max_f - freq[d]) * 0.25
-            + (2.0 if get_size(d) == pred_size else 0.0)
-            + (1.2 if get_color(d) == pred_color else 0.0)
-        )
-        candidates.append((score, -((d + seed) % 10), d))
-    candidates.sort(reverse=True)
-    for _, _, d in candidates:
-        if get_size(d) == pred_size and get_color(d) == pred_color:
-            return pred_color, d
-    return pred_color, candidates[0][2]
+    cands = sorted(
+        [(dn[d] * 1.6 + (max_f - freq[d]) * 0.25 + (2.0 if get_size(d) == pred_size else 0.0) + (1.2 if get_color(d) == col else 0.0),
+          -((d + seed) % 10), d) for d in range(10)],
+        reverse=True,
+    )
+    for _, _, d in cands:
+        if get_size(d) == pred_size and get_color(d) == col:
+            return col, d
+    return col, cands[0][2]
 
 
-def wilson_score(hits: int, total: int, z: float = 1.0) -> float:
-    """Lower bound of Wilson score interval (penalizes tiny lucky samples fairly)."""
-    if total <= 0:
-        return 0.0
-    p = hits / total
-    denom = 1.0 + (z * z) / total
-    center = p + (z * z) / (2.0 * total)
-    margin = z * math.sqrt((p * (1.0 - p) + (z * z) / (4.0 * total)) / total)
-    return (center - margin) / denom
-
-
-def generate_all_predictions(
-    rows: List[Tuple[str, int, str]],
-    next_issue: str,
-    live_recent_scores: Dict[str, Tuple[int, int]] | None = None,
-) -> Dict[str, Dict]:
+def generate_all_predictions(rows: List[Tuple[str, int, str]], next_issue: str) -> Dict[str, Dict]:
     digits = [r[1] for r in rows]
     sizes = [1 if d >= 5 else 0 for d in digits]
     n = len(digits)
-
     if n == 0:
         return {}
 
-    # Replay up to last 220 rounds to learn online Hedge weights, Bayesian scores, and LogReg weights
     hedge_w = {m: 1.0 for m in BASE_MODELS}
     log_post = {m: 0.0 for m in BASE_MODELS}
-    lr_w = [0.0] * 12
+    lr_w1 = [0.0] * 12
+    lr_w2 = [0.0] * 12
+    lr_w3 = [0.0] * 12
+    perc_w = [0.0] * 12
 
-    start = max(1, n - 220)
-    eta = 0.25
-    lr = 0.08
-    reg = 0.015
-
+    start = max(1, n - 80)  # fast online replay window for 100 models
     for i in range(start, n):
-        probs, feats = compute_base_probs(digits, sizes, i, lr_w)
+        probs, feats = compute_97_base(digits, sizes, i, lr_w1, lr_w2, lr_w3, perc_w)
         y = sizes[i]
         for m in BASE_MODELS:
             p = clamp_p(probs[m])
             ok = (p >= 0.5) == (y == 1)
-            hedge_w[m] = 0.96 * hedge_w[m] * math.exp(eta * (1.0 if ok else -1.0)) + 0.04
-            # Bayesian log-likelihood with mild forgetting factor
-            ll = math.log(p if y == 1 else (1.0 - p))
-            log_post[m] = 0.97 * log_post[m] + ll
+            hedge_w[m] = 0.96 * hedge_w[m] * math.exp(0.22 * (1.0 if ok else -1.0)) + 0.04
+            log_post[m] = 0.96 * log_post[m] + math.log(p if y else 1.0 - p)
+        # Update online ML models
+        for w, lr in ((lr_w1, 0.12), (lr_w2, 0.06), (lr_w3, 0.025)):
+            pr = sigmoid(sum(w[j] * feats[j] for j in range(12)))
+            err = pr - float(y)
+            for j in range(12):
+                w[j] -= lr * (err * feats[j] + 0.015 * w[j])
+        pred_bin = 1 if sum(perc_w[j] * feats[j] for j in range(12)) >= 0 else 0
+        if pred_bin != y:
+            sgn = 1.0 if y == 1 else -1.0
+            for j in range(12):
+                perc_w[j] += 0.08 * sgn * feats[j]
 
-        err = probs["logreg"] - float(y)
-        for j in range(12):
-            lr_w[j] -= lr * (err * feats[j] + reg * lr_w[j])
-
-    # Final step using ALL stored draws
-    next_probs, _ = compute_base_probs(digits, sizes, n, lr_w)
-
-    # Meta Hedge
+    next_probs, _ = compute_97_base(digits, sizes, n, lr_w1, lr_w2, lr_w3, perc_w)
     h_sum = sum(hedge_w.values()) or 1.0
-    lo_hedge = sum((hedge_w[m] / h_sum) * logit(next_probs[m]) for m in BASE_MODELS)
-    p_hedge = clamp_p(sigmoid(lo_hedge))
-
-    # Meta Bayes (softmax over decaying log-likelihoods)
+    p_hedge = clamp_p(sigmoid(sum((hedge_w[m] / h_sum) * logit(next_probs[m]) for m in BASE_MODELS)))
     max_lp = max(log_post.values())
     b_raw = {m: math.exp(max(-20.0, log_post[m] - max_lp)) for m in BASE_MODELS}
     b_sum = sum(b_raw.values()) or 1.0
     p_bayes = clamp_p(sum((b_raw[m] / b_sum) * next_probs[m] for m in BASE_MODELS))
+    p_rand = 0.51 if (stable_hash(f"rnd:{next_issue}") % 2 == 1) else 0.49
 
-    # Auto Best: follow the top Wilson-score live-graded model (checks base models + meta ensembles)
-    best_model = "meta_bayes"
-    best_score = -1.0
-    candidate_map = dict(next_probs)
-    candidate_map["meta_hedge"] = p_hedge
-    candidate_map["meta_bayes"] = p_bayes
-    if live_recent_scores:
-        for m, p_val in candidate_map.items():
-            hits, tot = live_recent_scores.get(m, (0, 0))
-            if tot >= 1:
-                sc = wilson_score(hits, tot, z=0.85)
-                if sc > best_score:
-                    best_score = sc
-                    best_model = m
-    p_auto = candidate_map.get(best_model, p_bayes)
+    full_p = dict(next_probs)
+    full_p["meta_hedge"] = p_hedge
+    full_p["meta_bayes"] = p_bayes
+    full_p["random"] = p_rand
 
-    # Top-5 Vote: pruned weighted ensemble of ONLY the top 5 Wilson-scored live-graded models
-    scored_base = []
-    if live_recent_scores:
-        for m in BASE_MODELS:
-            hits, tot = live_recent_scores.get(m, (0, 0))
-            if tot >= 1:
-                sc = wilson_score(hits, tot, z=0.85)
-                scored_base.append((sc, m))
-    scored_base.sort(reverse=True)
-    top5 = scored_base[:5]
-    if top5:
-        lo_t5 = 0.0
-        w_sum = 0.0
-        for sc, m in top5:
-            wt = max(0.05, sc - 0.30)
-            lo_t5 += wt * logit(next_probs[m])
-            w_sum += wt
-        p_top5 = clamp_p(sigmoid(lo_t5 / w_sum)) if w_sum > 0 else p_bayes
-    else:
-        p_top5 = p_bayes
-
-    # Random baseline
-    r_val = stable_hash(f"rnd:{next_issue}")
-    p_rand = 0.51 if (r_val % 2 == 1) else 0.49
-
-    full_probs = dict(next_probs)
-    full_probs["meta_hedge"] = p_hedge
-    full_probs["meta_bayes"] = p_bayes
-    full_probs["auto_best"] = p_auto
-    full_probs["top5_vote"] = p_top5
-    full_probs["random"] = p_rand
+    # Cache color/digit per size so 100 models generate instantly
+    cd_big = pick_color_and_digit(digits, "Big", next_issue)
+    cd_sml = pick_color_and_digit(digits, "Small", next_issue)
 
     out = {}
     for m_id in MODEL_ORDER:
-        pb = full_probs[m_id]
+        pb = full_p[m_id]
         sz = "Big" if pb >= 0.5 else "Small"
-        col, dig = pick_color_and_digit(digits, sz, next_issue)
-        out[m_id] = {
-            "pred_size": sz,
-            "p_big": round(pb, 4),
-            "pred_color": col,
-            "pred_digit": dig,
-        }
+        col, dig = cd_big if sz == "Big" else cd_sml
+        out[m_id] = {"pred_size": sz, "p_big": round(pb, 4), "pred_color": col, "pred_digit": dig}
     return out
 
 
@@ -639,17 +584,13 @@ def compute_randomness_diag(rows: List[Tuple[str, int, str]]) -> Dict:
         big_c += s
         sizes.append(s)
     small_c = n - big_c
-
-    runs_z = None
+    runs_z = lag1 = None
     if n >= 12 and big_c > 0 and small_c > 0:
         runs = 1 + sum(1 for i in range(1, n) if sizes[i] != sizes[i - 1])
         mu = (2 * big_c * small_c) / n + 1
         var = (2 * big_c * small_c * (2 * big_c * small_c - n)) / (n * n * (n - 1))
         if var > 0:
             runs_z = round((runs - mu) / math.sqrt(var), 2)
-
-    lag1 = None
-    if n >= 12:
         mean = big_c / n
         num_v = sum((sizes[i] - mean) * (sizes[i + 1] - mean) for i in range(n - 1))
         den_v = sum((sizes[i] - mean) ** 2 for i in range(n))
@@ -662,28 +603,22 @@ def compute_randomness_diag(rows: List[Tuple[str, int, str]]) -> Dict:
         verdict = f"Consistent with random independent draws (|z|={abs(runs_z):.2f}, corr={lag1:.2f})."
     else:
         verdict = f"Short-term skew detected (z={runs_z:.2f}, corr={lag1:.2f}) — watch over more rounds."
-
-    return {
-        "n": n, "big": big_c, "small": small_c,
-        "today": today_c, "prev_days": prev_c, "days": len(dates),
-        "runs_z": runs_z, "lag1_corr": lag1, "verdict": verdict,
-    }
+    return {"n": n, "big": big_c, "small": small_c, "today": today_c, "prev_days": prev_c,
+            "days": len(dates), "runs_z": runs_z, "lag1_corr": lag1, "verdict": verdict}
 
 
 def poll_game_once(conn: sqlite3.Connection, game: Dict) -> bool:
     gid = game["id"]
     url = f"{game['url']}?ts={int(time.time() * 1000)}"
-    req = urllib.request.Request(url, headers={"User-Agent": "WinGoTracker/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "WinGoTracker/2.0"})
     now = time.time()
     try:
         with urllib.request.urlopen(req, timeout=8) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-        data = json.loads(raw)
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
         items = data.get("data", {}).get("list") or []
         if not items:
             raise ValueError("Empty feed list")
 
-        # Sort oldest -> newest
         items_sorted = sorted(items, key=lambda x: str(x.get("issueNumber", "")))
         new_any = False
         for it in items_sorted:
@@ -694,17 +629,12 @@ def poll_game_once(conn: sqlite3.Connection, game: Dict) -> bool:
             num = int(num_s)
             if not (0 <= num <= 9):
                 continue
-            col = str(it.get("color", "")).lower()
             cur = conn.execute(
                 "INSERT OR IGNORE INTO draws(game, issue, number, color, ts) VALUES (?, ?, ?, ?, ?)",
-                (gid, issue, num, col, now),
+                (gid, issue, num, str(it.get("color", "")).lower(), now),
             )
             if cur.rowcount > 0:
                 new_any = True
-
-            # Grade any pending locked predictions for this issue!
-            actual_size = get_size(num)
-            actual_color = get_color(num)
             conn.execute(
                 """
                 UPDATE predictions
@@ -714,49 +644,29 @@ def poll_game_once(conn: sqlite3.Connection, game: Dict) -> bool:
                     digit_hit = CASE WHEN pred_digit=? THEN 1 ELSE 0 END
                 WHERE game=? AND issue=? AND actual_number IS NULL
                 """,
-                (num, actual_size, actual_color, num, gid, issue),
+                (num, get_size(num), get_color(num), num, gid, issue),
             )
 
         rows = fetch_digits(conn, gid)
         if rows:
             latest_issue = rows[-1][0]
             next_issue = add_period(latest_issue, 1)
-
-            # Lock predictions for next_issue ONCE strictly BEFORE draw arrives
             exists = conn.execute(
-                "SELECT COUNT(*) FROM predictions WHERE game=? AND issue=?",
-                (gid, next_issue),
+                "SELECT COUNT(*) FROM predictions WHERE game=? AND issue=?", (gid, next_issue)
             ).fetchone()[0]
             if exists < len(MODEL_ORDER):
-                # Compute Wilson-scored rolling live performance (last 60 graded rounds) across base + meta models
-                live_scores: Dict[str, Tuple[int, int]] = {}
-                for m_id in (*BASE_MODELS, "meta_hedge", "meta_bayes"):
-                    sr = conn.execute(
-                        """
-                        SELECT size_hit FROM predictions
-                        WHERE game=? AND model=? AND actual_number IS NOT NULL
-                        ORDER BY length(issue) DESC, issue DESC LIMIT 60
-                        """,
-                        (gid, m_id),
-                    ).fetchall()
-                    live_scores[m_id] = (sum(int(x[0]) for x in sr), len(sr))
-                preds = generate_all_predictions(rows, next_issue, live_scores)
-                for m_id, p in preds.items():
-                    conn.execute(
-                        """
-                        INSERT OR IGNORE INTO predictions
-                        (game, issue, model, pred_size, p_big, pred_color, pred_digit, created_ts)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (gid, next_issue, m_id, p["pred_size"], p["p_big"], p["pred_color"], p["pred_digit"], now),
-                    )
+                preds = generate_all_predictions(rows, next_issue)
+                conn.executemany(
+                    """
+                    INSERT OR IGNORE INTO predictions
+                    (game, issue, model, pred_size, p_big, pred_color, pred_digit, created_ts)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    [(gid, next_issue, m_id, p["pred_size"], p["p_big"], p["pred_color"], p["pred_digit"], now)
+                     for m_id, p in preds.items()],
+                )
             with STATE_LOCK:
-                RUNTIME_STATUS[gid] = {
-                    "last_sync": now,
-                    "last_error": None,
-                    "latest_issue": latest_issue,
-                    "current_period": next_issue,
-                }
+                RUNTIME_STATUS[gid] = {"last_sync": now, "last_error": None, "latest_issue": latest_issue, "current_period": next_issue}
         conn.commit()
         return new_any
     except Exception as exc:
@@ -768,28 +678,24 @@ def poll_game_once(conn: sqlite3.Connection, game: Dict) -> bool:
 def collector_loop() -> None:
     conn = init_db()
     last_polled = {g["id"]: 0.0 for g in GAMES}
-    # Immediate initial fetch of all 4 games
     for g in GAMES:
         poll_game_once(conn, g)
         last_polled[g["id"]] = time.time()
-
     while True:
         now = time.time()
         now_ms = now * 1000.0
         for g in GAMES:
-            gid = g["id"]
-            p_ms = g["period_ms"]
+            gid, p_ms = g["id"], g["period_ms"]
             into = now_ms % p_ms
             near = (into < 7000) or ((p_ms - into) < 3500)
-            base_interval = 2.6 if p_ms == 30_000 else (4.5 if p_ms == 60_000 else 8.0)
-            interval = 1.4 if near else base_interval
+            interval = 1.6 if near else (3.0 if p_ms == 30_000 else (5.0 if p_ms == 60_000 else 9.0))
             if now - last_polled[gid] >= interval:
                 last_polled[gid] = now
                 poll_game_once(conn, g)
         time.sleep(0.8)
 
 
-def build_state_payload(conn: sqlite3.Connection, selected_game: str | None = None) -> Dict:
+def build_state_payload(conn: sqlite3.Connection) -> Dict:
     now = time.time()
     today = utc_today_key()
     games_out = {}
@@ -798,260 +704,191 @@ def build_state_payload(conn: sqlite3.Connection, selected_game: str | None = No
         gid = g["id"]
         with STATE_LOCK:
             rt = dict(RUNTIME_STATUS[gid])
-
         rows = fetch_digits(conn, gid)
         diag = compute_randomness_diag(rows)
         cp = rt.get("current_period") or (add_period(rows[-1][0], 1) if rows else None)
 
-        # Locked predictions for current period
         current_preds = {}
         if cp:
             for r in conn.execute(
                 "SELECT model, pred_size, p_big, pred_color, pred_digit FROM predictions WHERE game=? AND issue=?",
                 (gid, cp),
             ).fetchall():
-                current_preds[r[0]] = {
-                    "size": r[1], "p_big": r[2], "color": r[3], "digit": int(r[4])
-                }
+                current_preds[r[0]] = {"size": r[1], "p_big": r[2], "color": r[3], "digit": int(r[4])}
 
-        # Aggregate Hit/Miss stats per model (overall, today, last 20)
+        # Fast single-query stats aggregation for all 100 models
+        by_model: Dict[str, List[Tuple[str, int, float]]] = {m: [] for m in MODEL_ORDER}
+        for issue, model, sh, pb in conn.execute(
+            """
+            SELECT issue, model, size_hit, p_big
+            FROM predictions
+            WHERE game=? AND actual_number IS NOT NULL
+            ORDER BY length(issue), issue
+            """,
+            (gid,),
+        ).fetchall():
+            if model in by_model:
+                by_model[model].append((issue, int(sh), float(pb)))
+
         stats = {}
         for m in MODEL_ORDER:
-            g_rows = conn.execute(
-                """
-                SELECT issue, size_hit, color_hit, digit_hit, p_big
-                FROM predictions
-                WHERE game=? AND model=? AND actual_number IS NOT NULL
-                ORDER BY length(issue), issue
-                """,
-                (gid, m),
-            ).fetchall()
-            tot = len(g_rows)
-            s_hits = sum(r[1] for r in g_rows)
-            s_miss = tot - s_hits
-            c_hits = sum(r[2] for r in g_rows)
-            d_hits = sum(r[3] for r in g_rows)
-            # High-edge filter stats (rounds where model leaned |p_big - 0.5| >= 0.06)
-            hi_rows = [r for r in g_rows if abs(float(r[4]) - 0.5) >= 0.06]
-            hi_tot = len(hi_rows)
-            hi_hit = sum(r[1] for r in hi_rows)
-            win_z = round((s_hits - 0.5 * tot) / math.sqrt(0.25 * tot), 2) if tot >= 5 else None
-            t_rows = [r for r in g_rows if r[0].startswith(today)]
-            t_tot = len(t_rows)
-            t_hit = sum(r[1] for r in t_rows)
-            l20 = g_rows[-20:]
-            l20_hit = sum(r[1] for r in l20)
-            l10_dots = [int(r[1]) for r in g_rows[-10:]]
-            cur_streak = best_streak = 0
-            # Honest 3-level cycle tracker (shows L1/L2/L3 wins AND real busts when 3 miss in a row)
+            gr = by_model[m]
+            tot = len(gr)
+            hits = sum(r[1] for r in gr)
+            t_rows = [r for r in gr if r[0].startswith(today)]
+            hi_rows = [r for r in gr if abs(r[2] - 0.5) >= 0.06]
+            cur_s = best_s = 0
             lvl = 1
-            l1_w = l2_w = l3_w = busts = 0
-            for r in g_rows:
-                if r[1] == 1:
+            l1 = l2 = l3 = busts = 0
+            for _, ok, _ in gr:
+                if ok:
                     if lvl == 1:
-                        l1_w += 1
+                        l1 += 1
                     elif lvl == 2:
-                        l2_w += 1
+                        l2 += 1
                     else:
-                        l3_w += 1
+                        l3 += 1
                     lvl = 1
-                    cur_streak += 1
-                    if cur_streak > best_streak:
-                        best_streak = cur_streak
+                    cur_s += 1
+                    if cur_s > best_s:
+                        best_s = cur_s
                 else:
-                    cur_streak = 0
+                    cur_s = 0
                     if lvl >= 3:
                         busts += 1
                         lvl = 1
                     else:
                         lvl += 1
             stats[m] = {
-                "total": tot, "hits": s_hits, "misses": s_miss,
-                "win_pct": round((s_hits / tot) * 100.0, 1) if tot else None,
-                "wilson": round(wilson_score(s_hits, tot, z=0.85) * 100.0, 1) if tot else 0.0,
-                "win_z": win_z,
-                "hi_total": hi_tot, "hi_hits": hi_hit,
-                "hi_pct": round((hi_hit / hi_tot) * 100.0, 1) if hi_tot else None,
-                "color_pct": round((c_hits / tot) * 100.0, 1) if tot else None,
-                "digit_hits": d_hits,
-                "today_total": t_tot, "today_hits": t_hit,
-                "last20_total": len(l20), "last20_hits": l20_hit,
-                "last10": l10_dots,
-                "streak": cur_streak, "best_streak": best_streak,
-                "lvl": {"cur": lvl, "l1": l1_w, "l2": l2_w, "l3": l3_w, "busts": busts},
+                "total": tot, "hits": hits, "misses": tot - hits,
+                "win_pct": round((hits / tot) * 100.0, 1) if tot else None,
+                "wilson": round(wilson_score(hits, tot, z=0.85) * 100.0, 1) if tot else 0.0,
+                "win_z": round((hits - 0.5 * tot) / math.sqrt(0.25 * tot), 2) if tot >= 5 else None,
+                "hi_total": len(hi_rows), "hi_hits": sum(r[1] for r in hi_rows),
+                "hi_pct": round((sum(r[1] for r in hi_rows) / len(hi_rows)) * 100.0, 1) if hi_rows else None,
+                "today_total": len(t_rows), "today_hits": sum(r[1] for r in t_rows),
+                "last10": [r[1] for r in gr[-10:]],
+                "streak": cur_s, "best_streak": best_s,
+                "lvl": {"cur": lvl, "l1": l1, "l2": l2, "l3": l3, "busts": busts},
             }
 
-        # Always match the exact #1 non-random model shown at the top of the leaderboard
-        eligible = [m_id for m_id in MODEL_ORDER if m_id not in ("random", "auto_best") and (stats.get(m_id, {}).get("total") or 0) >= 1]
-        eligible.sort(key=lambda m_id: (
-            stats[m_id].get("wilson") or 0.0,
-            stats[m_id].get("win_pct") if stats[m_id].get("win_pct") is not None else -1.0,
-            stats[m_id].get("total") or 0,
-        ), reverse=True)
+        # Average win % across all non-random models (important multiple-testing reality check)
+        rated = [stats[m]["win_pct"] for m in MODEL_ORDER if m != "random" and stats[m]["win_pct"] is not None]
+        avg_win_pct = round(sum(rated) / len(rated), 1) if rated else None
+
+        eligible = [m for m in MODEL_ORDER if m != "random" and stats[m]["total"] >= 1]
+        eligible.sort(key=lambda m: (stats[m]["wilson"], stats[m]["win_pct"] or -1.0, stats[m]["total"]), reverse=True)
         leader_id = eligible[0] if eligible else "meta_bayes"
 
-        # Consensus summary across all non-random models
         non_rand = [v for k, v in current_preds.items() if k != "random"]
-        big_votes = sum(1 for v in non_rand if v["size"] == "Big")
-        small_votes = len(non_rand) - big_votes
-        avg_p_big = round(sum(v["p_big"] for v in non_rand) / len(non_rand), 4) if non_rand else 0.5
-        maj = max(big_votes, small_votes)
-        if not non_rand:
-            tier, tier_msg = "Wait", "Locking predictions for this round…"
-        elif maj >= int(len(non_rand) * 0.78):
-            tier, tier_msg = "Strong Lean", f"{maj} of {len(non_rand)} models agree on {'BIG' if big_votes >= small_votes else 'SMALL'}."
-        elif maj >= int(len(non_rand) * 0.60):
-            tier, tier_msg = "Moderate", f"{maj} of {len(non_rand)} models lean {'BIG' if big_votes >= small_votes else 'SMALL'}."
-        else:
-            tier, tier_msg = "Split (Low Edge)", f"Models are nearly split ({big_votes} Big vs {small_votes} Small) — looks close to a coin flip."
+        b_v = sum(1 for v in non_rand if v["size"] == "Big")
+        s_v = len(non_rand) - b_v
+        maj = max(b_v, s_v)
+        tot_m = len(non_rand) or 1
+        tier = "Wait" if not non_rand else ("Strong Lean" if maj >= int(tot_m * 0.72) else ("Moderate" if maj >= int(tot_m * 0.58) else "Split (Low Edge)"))
         consensus = {
-            "big_votes": big_votes,
-            "small_votes": small_votes,
-            "total_models": len(non_rand),
-            "winner": "Big" if big_votes >= small_votes else "Small",
-            "avg_p_big": avg_p_big,
+            "big_votes": b_v, "small_votes": s_v, "total_models": len(non_rand),
+            "winner": "Big" if b_v >= s_v else "Small",
+            "avg_win_pct": avg_win_pct,
             "tier": tier,
-            "message": tier_msg,
+            "message": f"{maj} of {len(non_rand)} models lean {'BIG' if b_v >= s_v else 'SMALL'}. Avg across all models: {avg_win_pct if avg_win_pct is not None else '—'}%." if non_rand else "Locking 100 models…",
         }
 
-        # Recent 40 draws with predictions joined (only full for selected or all lightweight)
-        include_detail = (selected_game is None) or (gid == selected_game)
+        recent_rows = rows[-35:][::-1]
+        recent_issues = [r[0] for r in recent_rows]
+        pred_lookup: Dict[Tuple[str, str], Dict] = {}
+        if recent_issues:
+            ph = ",".join("?" for _ in recent_issues)
+            for iss, mdl, ps, sh in conn.execute(
+                f"SELECT issue, model, pred_size, size_hit FROM predictions WHERE game=? AND issue IN ({ph})",
+                (gid, *recent_issues),
+            ).fetchall():
+                pred_lookup[(iss, mdl)] = {"s": ps, "hit": sh}
+
         recent = []
-        limit_n = 40 if include_detail else 5
-        for issue, num, col in reversed(rows[-limit_n:]):
-            p_map = {}
-            if include_detail:
-                for pr in conn.execute(
-                    "SELECT model, pred_size, size_hit, pred_color, pred_digit FROM predictions WHERE game=? AND issue=?",
-                    (gid, issue),
-                ).fetchall():
-                    p_map[pr[0]] = {"s": pr[1], "hit": pr[2], "c": pr[3], "d": int(pr[4])}
-            recent.append({
-                "issue": issue,
-                "number": num,
-                "size": get_size(num),
-                "color": get_color(num),
-                "violet": has_violet(num),
-                "preds": p_map,
-            })
+        for iss, num, _ in recent_rows:
+            p_map = {m: pred_lookup[(iss, m)] for m in MODEL_ORDER if (iss, m) in pred_lookup}
+            recent.append({"issue": iss, "number": num, "size": get_size(num), "color": get_color(num), "violet": has_violet(num), "preds": p_map})
 
         freq = [0] * 10
-        if include_detail:
-            for _, num, _ in rows:
-                freq[num] += 1
+        for _, num, _ in rows:
+            freq[num] += 1
 
         games_out[gid] = {
-            "id": gid,
-            "label": g["label"],
-            "title": g["title"],
-            "period_ms": g["period_ms"],
-            "current_period": cp,
-            "latest_issue": rt.get("latest_issue"),
-            "last_sync": rt.get("last_sync"),
-            "last_error": rt.get("last_error"),
-            "current_preds": current_preds,
-            "leader_id": leader_id,
-            "consensus": consensus,
-            "stats": stats,
-            "diag": diag,
-            "recent": recent,
-            "freq": freq,
+            "id": gid, "label": g["label"], "title": g["title"], "period_ms": g["period_ms"],
+            "current_period": cp, "latest_issue": rt.get("latest_issue"),
+            "last_sync": rt.get("last_sync"), "last_error": rt.get("last_error"),
+            "current_preds": current_preds, "leader_id": leader_id,
+            "consensus": consensus, "stats": stats, "diag": diag,
+            "recent": recent, "freq": freq,
         }
 
-    return {
-        "server_time_ms": int(now * 1000),
-        "uptime_sec": int(now - STARTED_AT),
-        "models": ALL_MODELS,
-        "games": games_out,
-    }
+    return {"server_time_ms": int(now * 1000), "uptime_sec": int(now - STARTED_AT), "models": ALL_MODELS, "games": games_out}
 
 
-def make_handler(conn_local_factory):
+def make_handler(conn_factory):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
-            return  # keep background logs clean
+            return
 
-        def _send_cors(self):
+        def _cors(self):
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "*")
 
         def do_OPTIONS(self):
             self.send_response(204)
-            self._send_cors()
+            self._cors()
             self.end_headers()
 
         def do_GET(self):
             path = self.path.split("?", 1)[0]
             if path in ("/", "/index.html", "/live.html"):
-                try:
-                    content = HTML_PATH.read_bytes()
-                    self.send_response(200)
-                    self.send_header("Content-Type", "text/html; charset=utf-8")
-                    self.send_header("Cache-Control", "no-store")
-                    self._send_cors()
-                    self.send_header("Content-Length", str(len(content)))
-                    self.end_headers()
-                    self.wfile.write(content)
-                except Exception as exc:
-                    msg = f"Error loading live.html: {exc}".encode("utf-8")
-                    self.send_response(500)
-                    self.end_headers()
-                    self.wfile.write(msg)
+                body = HTML_PATH.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self._cors()
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
                 return
-
             if path == "/api/state":
-                conn = conn_local_factory()
+                conn = conn_factory()
                 try:
-                    payload = build_state_payload(conn)
-                    body = json.dumps(payload).encode("utf-8")
+                    body = json.dumps(build_state_payload(conn)).encode("utf-8")
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json; charset=utf-8")
                     self.send_header("Cache-Control", "no-store")
-                    self._send_cors()
+                    self._cors()
                     self.send_header("Content-Length", str(len(body)))
                     self.end_headers()
                     self.wfile.write(body)
                 finally:
                     conn.close()
                 return
-
             if path == "/api/export":
-                conn = conn_local_factory()
+                conn = conn_factory()
                 try:
                     out = {}
                     for g in GAMES:
                         gid = g["id"]
-                        draws = [
-                            {"issue": r[0], "number": r[1], "color": r[2], "ts": r[3]}
-                            for r in conn.execute(
-                                "SELECT issue, number, color, ts FROM draws WHERE game=? ORDER BY length(issue), issue",
-                                (gid,),
-                            ).fetchall()
-                        ]
-                        preds = [
-                            {"issue": r[0], "model": r[1], "pred_size": r[2], "p_big": r[3],
-                             "actual_number": r[4], "size_hit": r[5]}
-                            for r in conn.execute(
-                                "SELECT issue, model, pred_size, p_big, actual_number, size_hit FROM predictions WHERE game=? ORDER BY length(issue), issue",
-                                (gid,),
-                            ).fetchall()
-                        ]
-                        out[gid] = {"draws": draws, "predictions": preds}
+                        draws = [{"issue": r[0], "number": r[1], "color": r[2], "ts": r[3]}
+                                 for r in conn.execute("SELECT issue, number, color, ts FROM draws WHERE game=? ORDER BY length(issue), issue", (gid,)).fetchall()]
+                        out[gid] = {"draws": draws}
                     body = json.dumps({"exported_at": datetime.now(timezone.utc).isoformat(), "games": out}).encode("utf-8")
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
-                    self.send_header("Content-Disposition", f'attachment; filename="wingo-live-db-{utc_today_key()}.json"')
-                    self._send_cors()
+                    self.send_header("Content-Disposition", f'attachment; filename="wingo-100-db-{utc_today_key()}.json"')
+                    self._cors()
                     self.send_header("Content-Length", str(len(body)))
                     self.end_headers()
                     self.wfile.write(body)
                 finally:
                     conn.close()
                 return
-
             self.send_response(404)
-            self._send_cors()
+            self._cors()
             self.end_headers()
 
     return Handler
@@ -1068,7 +905,7 @@ def main() -> None:
         return c
 
     server = ThreadingHTTPServer((HOST, PORT), make_handler(conn_factory))
-    print(f"WinGo 24/7 Live Server running at http://{HOST}:{PORT} (DB: {DB_PATH})", flush=True)
+    print(f"WinGo 100-Model Live Server running at http://{HOST}:{PORT} (DB: {DB_PATH}, Models: {len(ALL_MODELS)})", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

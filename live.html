@@ -253,7 +253,7 @@
       <div class="logo">WG</div>
       <div>
         <h1>WinGo Live Tracker</h1>
-        <p class="sub">24/7 auto-running · 25 models · real Hit/Miss</p>
+        <p class="sub">24/7 auto-running · 100 models · real Hit/Miss</p>
       </div>
     </div>
     <span class="status-pill" id="srvPill"><span class="dot"></span><span id="srvTxt">Connecting…</span></span>
@@ -328,12 +328,13 @@
   <main class="page" id="page-models">
     <section class="card">
       <div class="card-h">
-        <span>All 25 Models (Tap to Select)</span>
+        <span>All 100 Models (Tap to Select)</span>
         <button type="button" class="btn" id="autoPickBtn" style="padding:4px 9px;font-size:10.5px;">★ Auto #1: ON</button>
       </div>
-      <div style="font-size:11px;color:var(--muted);margin-bottom:10px;line-height:1.35;">
-        <strong>Auto #1</strong> automatically follows the highest-ranked reliable model (by Wilson score, ignoring <strong>Random</strong>). Tap any row to lock manually.
+      <div style="font-size:10.5px;color:var(--muted);margin-bottom:8px;line-height:1.35;">
+        <strong>Honest check:</strong> With <strong>100 models</strong>, the #1 winner often looks high by luck alone — check <strong>avg Win %</strong> &amp; need <strong>z &gt; +3.5</strong> to beat chance across 100 tests.
       </div>
+      <div class="filter-row" id="famFilters"></div>
       <div id="modelsList"></div>
     </section>
   </main>
@@ -375,7 +376,7 @@
 
 <nav class="tabs" aria-label="Navigation">
   <button class="tab-btn active" data-tab="predict" type="button">🎯 Predict</button>
-  <button class="tab-btn" data-tab="models" type="button">🏆 Models (25)</button>
+  <button class="tab-btn" data-tab="models" type="button">🏆 Models (100)</button>
   <button class="tab-btn" data-tab="history" type="button">📊 History</button>
 </nav>
 
@@ -398,6 +399,7 @@
   const selModels = { WinGo_30S: "meta_bayes", WinGo_1M: "meta_bayes", WinGo_3M: "meta_bayes", WinGo_5M: "meta_bayes" };
   const autoPickMap = { WinGo_30S: true, WinGo_1M: true, WinGo_3M: true, WinGo_5M: true };
   let histFilter = "all";
+  let famFilter = "All";
   let serverOffsetMs = 0;
   let lastSeenIssue = {};
   let toastTimer = null;
@@ -540,14 +542,24 @@
       </div>`
     ).join("");
 
+    // Family filters for 100 models
+    const fams = ["All", "Markov", "NGram", "EMA", "Majority", "Balance", "Streak", "Momentum", "Rules", "kNN", "ML", "Meta"];
+    document.getElementById("famFilters").innerHTML = fams.map((f) =>
+      `<button type="button" class="fpill ${famFilter === f ? "active" : ""}" data-fam="${f}" style="padding:3px 9px;font-size:10px;">${f}</button>`
+    ).join("");
+    document.querySelectorAll("#famFilters .fpill").forEach((b) => b.addEventListener("click", () => { famFilter = b.dataset.fam; render(); }));
+
     // Tab 2: Models Leaderboard (sorted by Wilson score for fair ranking of reliability vs sample size)
-    const ranked = (data.models || []).slice().sort((a, b) => {
-      const sa = g.stats[a.id] || {}, sb = g.stats[b.id] || {};
-      const wa = sa.wilson ?? 0, wb = sb.wilson ?? 0;
-      if (wb !== wa) return wb - wa;
-      const pa = sa.win_pct ?? -1, pb = sb.win_pct ?? -1;
-      return pb - pa;
-    });
+    const ranked = (data.models || [])
+      .filter((m) => famFilter === "All" || m.family === famFilter)
+      .slice()
+      .sort((a, b) => {
+        const sa = g.stats[a.id] || {}, sb = g.stats[b.id] || {};
+        const wa = sa.wilson ?? 0, wb = sb.wilson ?? 0;
+        if (wb !== wa) return wb - wa;
+        const pa = sa.win_pct ?? -1, pb = sb.win_pct ?? -1;
+        return pb - pa;
+      });
     document.getElementById("modelsList").innerHTML = ranked.map((m, idx) => {
       const s = g.stats[m.id] || { total: 0, hits: 0, misses: 0, win_pct: null, last10: [] };
       const np = g.current_preds[m.id];
