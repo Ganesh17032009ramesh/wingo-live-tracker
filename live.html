@@ -301,16 +301,16 @@
 
     <section class="card">
       <div class="card-h">
-        <span id="scoreTitle">Live Accuracy (Auto Best)</span>
+        <span id="scoreTitle">My Real Ledger (Never Resets on Switch)</span>
         <small id="scoreSaved">—</small>
       </div>
       <div class="score-grid">
         <div class="sbox"><div class="l">Hits</div><div class="v green-t" id="kHit">0</div><div class="s" id="kPct">—</div></div>
-        <div class="sbox"><div class="l">Misses</div><div class="v red-t" id="kMiss">0</div><div class="s" id="kTot">0 rounds</div></div>
+        <div class="sbox"><div class="l">Misses</div><div class="v red-t" id="kMiss">0</div><div class="s" id="kTot">0 graded</div></div>
         <div class="sbox"><div class="l">Today</div><div class="v" id="kToday">—</div><div class="s" id="kTodaySub">0/0</div></div>
         <div class="sbox"><div class="l">Streak</div><div class="v" id="kStreak">0</div><div class="s" id="kBest">Best: 0</div></div>
       </div>
-      <div style="text-align:center;font-size:10.5px;color:var(--muted);margin-bottom:2px;">Last 10 rounds (oldest → newest)</div>
+      <div style="text-align:center;font-size:10.5px;color:var(--muted);margin-bottom:2px;">Last 10 locked rounds (wins &amp; losses kept across model changes)</div>
       <div class="dot-strip" id="last10Strip"></div>
       <div id="lvlBox" style="margin-top:9px;padding:7px 9px;border-radius:10px;background:rgba(7,12,24,0.52);border:1px solid var(--border);font-size:10.5px;color:#cbd5e1;text-align:center;"></div>
     </section>
@@ -363,10 +363,11 @@
         <button type="button" class="fpill active" data-f="all">All</button>
         <button type="button" class="fpill" data-f="hit">Hits Only</button>
         <button type="button" class="fpill" data-f="miss">Misses Only</button>
+        <button type="button" class="fpill" id="ledgerModeBtn" style="margin-left:auto;">View: My Ledger</button>
       </div>
       <div class="tw">
         <table>
-          <thead><tr><th>Period</th><th>No.</th><th>Actual</th><th>Pick</th><th>Result</th></tr></thead>
+          <thead><tr><th>Period</th><th>No.</th><th>Actual</th><th>Pick / Model</th><th>Result</th></tr></thead>
           <tbody id="histBody"></tbody>
         </table>
       </div>
@@ -399,6 +400,7 @@
   const selModels = { WinGo_30S: "meta_bayes", WinGo_1M: "meta_bayes", WinGo_3M: "meta_bayes", WinGo_5M: "meta_bayes" };
   const autoPickMap = { WinGo_30S: true, WinGo_1M: true, WinGo_3M: true, WinGo_5M: true };
   let histFilter = "all";
+  let showLedger = true;
   let famFilter = "All";
   let serverOffsetMs = 0;
   let lastSeenIssue = {};
@@ -510,28 +512,28 @@
     tb.className = "tier-badge " + (cons.tier === "Strong Lean" ? "tier-strong" : cons.tier === "Moderate" ? "tier-mod" : "tier-split");
     document.getElementById("tipBox").textContent = `${cons.message} (Reminder: real outcomes are decided server-side — treat picks as experimental.)`;
 
-    // Scoreboard
-    document.getElementById("scoreTitle").textContent = `Live Accuracy — ${mInfo.name}`;
-    document.getElementById("scoreSaved").textContent = `${g.diag.n} draws saved`;
-    document.getElementById("kHit").textContent = st.hits;
-    document.getElementById("kPct").textContent = st.win_pct !== null ? `${st.win_pct}% win` : "warming up";
-    document.getElementById("kMiss").textContent = st.misses;
-    document.getElementById("kTot").textContent = `${st.total} graded`;
-    document.getElementById("kToday").textContent = st.today_total ? `${Math.round((st.today_hits / st.today_total) * 100)}%` : "—";
-    document.getElementById("kTodaySub").textContent = `${st.today_hits}/${st.today_total}`;
-    document.getElementById("kStreak").textContent = st.streak;
-    document.getElementById("kBest").textContent = `Best: ${st.best_streak}`;
+    // Scoreboard — ALWAYS uses permanent immutable Ledger (wins/losses never disappear when model switches!)
+    const ledSt = g.ledger_stats || st;
+    document.getElementById("scoreTitle").textContent = `My Real Ledger (${g.label})`;
+    document.getElementById("scoreSaved").textContent = `${g.diag.n} draws · locked forever`;
+    document.getElementById("kHit").textContent = ledSt.hits;
+    document.getElementById("kPct").textContent = ledSt.win_pct !== null ? `${ledSt.win_pct}% win` : "tracking";
+    document.getElementById("kMiss").textContent = ledSt.misses;
+    document.getElementById("kTot").textContent = `${ledSt.total} graded`;
+    document.getElementById("kToday").textContent = ledSt.today_total ? `${Math.round((ledSt.today_hits / ledSt.today_total) * 100)}%` : "—";
+    document.getElementById("kTodaySub").textContent = `${ledSt.today_hits}/${ledSt.today_total}`;
+    document.getElementById("kStreak").textContent = ledSt.streak;
+    document.getElementById("kBest").textContent = `Best: ${ledSt.best_streak}`;
 
-    const l10 = st.last10 || [];
+    const l10 = ledSt.last10 || [];
     document.getElementById("last10Strip").innerHTML = l10.length
       ? l10.map((h) => `<span class="res-dot ${h === 1 ? "h" : "m"}">${h === 1 ? "✓" : "✕"}</span>`).join("")
-      : `<span style="font-size:11.5px;color:var(--muted);">Waiting for first graded round…</span>`;
+      : `<span style="font-size:11.5px;color:var(--muted);">Waiting for next graded ledger round…</span>`;
 
-    const lv = st.lvl || { cur: 1, l1: 0, l2: 0, l3: 0, busts: 0 };
-    const hiTxt = st.hi_total ? ` · High-edge only: <strong>${st.hi_pct}%</strong> (${st.hi_hits}/${st.hi_total})` : "";
-    const zTxt = st.win_z !== null && st.win_z !== undefined ? ` · z=${st.win_z >= 0 ? "+" : ""}${st.win_z}` : "";
+    const lv = ledSt.lvl || { cur: 1, l1: 0, l2: 0, l3: 0, busts: 0 };
+    const zTxt = ledSt.win_z !== null && ledSt.win_z !== undefined ? ` · z=${ledSt.win_z >= 0 ? "+" : ""}${ledSt.win_z}` : "";
     document.getElementById("lvlBox").innerHTML =
-      `3-Level (next <strong>L${lv.cur}</strong>): <span class="green-t">L1 ${lv.l1}</span> · <span class="green-t">L2 ${lv.l2}</span> · <span class="green-t">L3 ${lv.l3}</span> · <span class="red-t">Busts ${lv.busts}</span>${hiTxt}${zTxt}`;
+      `3-Level (next <strong>L${lv.cur}</strong>): <span class="green-t">L1 ${lv.l1}</span> · <span class="green-t">L2 ${lv.l2}</span> · <span class="green-t">L3 ${lv.l3}</span> · <span class="red-t">Busts ${lv.busts}</span>${zTxt}`;
 
     // Latest 6 actual draws
     document.getElementById("latestBalls").innerHTML = g.recent.slice(0, 6).map((r) =>
@@ -602,27 +604,44 @@
       return `<div class="fc"><div class="n">${c}</div><div class="bar" style="height:${h}px;background:${bg};opacity:${c ? 0.92 : 0.2};"></div><div class="d">${d}</div></div>`;
     }).join("");
 
-    document.getElementById("histTitle").textContent = `${g.title} — ${mInfo.name}`;
-    const filtered = g.recent.filter((r) => {
-      const p = r.preds && r.preds[selModel];
-      if (histFilter === "hit") return p && p.hit === 1;
-      if (histFilter === "miss") return p && p.hit === 0;
-      return true;
-    });
-    document.getElementById("histCount").textContent = `${filtered.length} shown`;
-    document.getElementById("histBody").innerHTML = filtered.length
-      ? filtered.map((r) => {
-          const p = r.preds && r.preds[selModel];
-          const res = !p ? `<span class="chip chip-pend">Seed</span>` : p.hit === 1 ? `<span class="chip chip-hit">HIT</span>` : p.hit === 0 ? `<span class="chip chip-miss">MISS</span>` : `<span class="chip chip-pend">Wait</span>`;
-          return `<tr>
+    const lb = document.getElementById("ledgerModeBtn");
+    if (lb) lb.textContent = showLedger ? "View: My Ledger" : `View: ${mInfo.name}`;
+    document.getElementById("histTitle").textContent = showLedger ? `${g.title} — My Real Ledger` : `${g.title} — ${mInfo.name}`;
+    const nameOf = (mid) => ((data.models || []).find((m) => m.id === mid) || {}).name || mid;
+    if (showLedger) {
+      const lr = (g.ledger_recent || []).filter((r) => histFilter === "hit" ? r.hit === 1 : histFilter === "miss" ? r.hit === 0 : true);
+      document.getElementById("histCount").textContent = `${lr.length} shown`;
+      document.getElementById("histBody").innerHTML = lr.length
+        ? lr.map((r) => `<tr>
             <td class="mono">${shortP(r.issue, 6)}</td>
             <td><span class="num num-sm ${dCls(r.number)}">${r.number}</span></td>
             <td><span class="chip ${r.size === "Big" ? "chip-big" : "chip-small"}">${r.size}</span></td>
-            <td>${p ? `<span class="chip ${p.s === "Big" ? "chip-big" : "chip-small"}">${p.s}</span>` : "—"}</td>
-            <td>${res}</td>
-          </tr>`;
-        }).join("")
-      : `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:16px;">No matching rounds yet.</td></tr>`;
+            <td><span class="chip ${r.pred_size === "Big" ? "chip-big" : "chip-small"}">${r.pred_size}</span> <span style="font-size:9px;color:var(--muted);">${nameOf(r.model)}</span></td>
+            <td>${r.hit === 1 ? `<span class="chip chip-hit">WIN</span>` : `<span class="chip chip-miss">LOSS</span>`}</td>
+          </tr>`).join("")
+        : `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:16px;">Waiting for next locked ledger round…</td></tr>`;
+    } else {
+      const filtered = g.recent.filter((r) => {
+        const p = r.preds && r.preds[selModel];
+        if (histFilter === "hit") return p && p.hit === 1;
+        if (histFilter === "miss") return p && p.hit === 0;
+        return true;
+      });
+      document.getElementById("histCount").textContent = `${filtered.length} shown`;
+      document.getElementById("histBody").innerHTML = filtered.length
+        ? filtered.map((r) => {
+            const p = r.preds && r.preds[selModel];
+            const res = !p ? `<span class="chip chip-pend">Seed</span>` : p.hit === 1 ? `<span class="chip chip-hit">HIT</span>` : p.hit === 0 ? `<span class="chip chip-miss">MISS</span>` : `<span class="chip chip-pend">Wait</span>`;
+            return `<tr>
+              <td class="mono">${shortP(r.issue, 6)}</td>
+              <td><span class="num num-sm ${dCls(r.number)}">${r.number}</span></td>
+              <td><span class="chip ${r.size === "Big" ? "chip-big" : "chip-small"}">${r.size}</span></td>
+              <td>${p ? `<span class="chip ${p.s === "Big" ? "chip-big" : "chip-small"}">${p.s}</span>` : "—"}</td>
+              <td>${res}</td>
+            </tr>`;
+          }).join("")
+        : `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:16px;">No matching rounds yet.</td></tr>`;
+    }
   }
 
   function tickTimers() {
@@ -661,11 +680,15 @@
   }));
 
   // History filters
-  document.querySelectorAll(".fpill").forEach((b) => b.addEventListener("click", () => {
+  document.querySelectorAll(".fpill[data-f]").forEach((b) => b.addEventListener("click", () => {
     histFilter = b.dataset.f;
-    document.querySelectorAll(".fpill").forEach((x) => x.classList.toggle("active", x === b));
+    document.querySelectorAll(".fpill[data-f]").forEach((x) => x.classList.toggle("active", x === b));
     render();
   }));
+  document.getElementById("ledgerModeBtn").addEventListener("click", () => {
+    showLedger = !showLedger;
+    render();
+  });
 
   pull();
   setInterval(pull, 2000);

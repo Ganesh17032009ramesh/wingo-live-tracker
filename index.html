@@ -198,14 +198,14 @@
     </section>
 
     <section class="card">
-      <div class="card-h"><span id="scoreTitle">Live Accuracy</span><small id="scoreSaved">0 draws saved</small></div>
+      <div class="card-h"><span id="scoreTitle">My Real Ledger</span><small id="scoreSaved">0 draws · locked forever</small></div>
       <div class="score-grid">
         <div class="sbox"><div class="l">Hits</div><div class="v green-t" id="kHit">0</div><div class="s" id="kPct">—</div></div>
         <div class="sbox"><div class="l">Misses</div><div class="v red-t" id="kMiss">0</div><div class="s" id="kTot">0 graded</div></div>
         <div class="sbox"><div class="l">Today</div><div class="v" id="kToday">—</div><div class="s" id="kTodaySub">0/0</div></div>
         <div class="sbox"><div class="l">Streak</div><div class="v" id="kStreak">0</div><div class="s" id="kBest">Best: 0</div></div>
       </div>
-      <div style="text-align:center;font-size:10.5px;color:var(--muted);margin-bottom:2px;">Last 10 rounds (oldest → newest)</div>
+      <div style="text-align:center;font-size:10.5px;color:var(--muted);margin-bottom:2px;">Last 10 locked rounds (wins &amp; losses kept across model changes)</div>
       <div class="dot-strip" id="last10Strip"></div>
       <div id="lvlBox" style="margin-top:9px;padding:7px 9px;border-radius:10px;background:rgba(7,12,24,0.52);border:1px solid var(--border);font-size:10.5px;color:#cbd5e1;text-align:center;"></div>
     </section>
@@ -258,10 +258,11 @@
         <button type="button" class="fpill active" data-f="all">All</button>
         <button type="button" class="fpill" data-f="hit">Hits Only</button>
         <button type="button" class="fpill" data-f="miss">Misses Only</button>
+        <button type="button" class="fpill" id="ledgerModeBtn" style="margin-left:auto;">View: My Ledger</button>
       </div>
       <div class="tw">
         <table>
-          <thead><tr><th>Period</th><th>No.</th><th>Actual</th><th>Pick</th><th>Result</th></tr></thead>
+          <thead><tr><th>Period</th><th>No.</th><th>Actual</th><th>Pick / Model</th><th>Result</th></tr></thead>
           <tbody id="histBody"></tbody>
         </table>
       </div>
@@ -497,14 +498,15 @@
     return { p: packed, cd: { Big: cdB, Small: cdS } };
   }
 
-  // Independent per-period state
-  const emptyGame = () => ({ draws: {}, preds: {}, currentPeriod: null, lastSync: 0, lastErr: null, fetching: false });
+  // Independent per-period state + immutable ledger (never rewritten when models change!)
+  const emptyGame = () => ({ draws: {}, preds: {}, ledger: {}, currentPeriod: null, lastSync: 0, lastErr: null, fetching: false });
   const defMap = (v) => Object.fromEntries(GAMES.map((g) => [g.id, v]));
   const app = {
     selGame: "WinGo_30S",
     selModels: defMap("meta_bayes"),
     autoPick: defMap(true),
     histFilter: "all",
+    showLedger: true,
     famFilter: "All",
     games: Object.fromEntries(GAMES.map((g) => [g.id, emptyGame()]))
   };
@@ -521,6 +523,7 @@
       if (p.games) for (const g of GAMES) if (p.games[g.id]) {
         app.games[g.id].draws = p.games[g.id].draws || {};
         app.games[g.id].preds = p.games[g.id].preds || {};
+        app.games[g.id].ledger = p.games[g.id].ledger || {};
         app.games[g.id].currentPeriod = p.games[g.id].currentPeriod || null;
       }
     } catch {}
@@ -532,10 +535,36 @@
         const gs = app.games[g.id];
         const dk = Object.keys(gs.draws).sort(); if (dk.length > MAX_DRAWS) for (const k of dk.slice(0, dk.length - MAX_DRAWS)) delete gs.draws[k];
         const pk = Object.keys(gs.preds).sort(); if (pk.length > MAX_PRED_PERIODS) for (const k of pk.slice(0, pk.length - MAX_PRED_PERIODS)) delete gs.preds[k];
-        games[g.id] = { draws: gs.draws, preds: gs.preds, currentPeriod: gs.currentPeriod };
+        const lk = Object.keys(gs.ledger).sort(); if (lk.length > MAX_DRAWS) for (const k of lk.slice(0, lk.length - MAX_DRAWS)) delete gs.ledger[k];
+        games[g.id] = { draws: gs.draws, preds: gs.preds, ledger: gs.ledger, currentPeriod: gs.currentPeriod };
       }
       localStorage.setItem(STORAGE_KEY, JSON.stringify({ selGame: app.selGame, selModels: app.selModels, autoPick: app.autoPick, games }));
     } catch {}
+  }
+
+  function computeLedgerStats(gid) {
+    const gs = app.games[gid], sorted = getSortedDraws(gid), today = todayUtc();
+    let tot = 0, hits = 0, tTot = 0, tHits = 0, cur = 0, best = 0, lvl = 1, l1 = 0, l2 = 0, l3 = 0, busts = 0;
+    const rows = [], ha = [];
+    for (const r of sorted) {
+      const entry = gs.ledger[r.i];
+      if (!entry) continue;
+      const ok = (entry.s === getSize(r.n)) ? 1 : 0;
+      tot++; hits += ok; ha.push(ok);
+      if (r.i.startsWith(today)) { tTot++; tHits += ok; }
+      if (ok) { if (lvl === 1) l1++; else if (lvl === 2) l2++; else l3++; lvl = 1; cur++; if (cur > best) best = cur; }
+      else { cur = 0; if (lvl >= 3) { busts++; lvl = 1; } else lvl++; }
+      rows.push({ i: r.i, n: r.n, m: entry.m, s: entry.s, ok });
+    }
+    return {
+      total: tot, hits, misses: tot - hits,
+      winPct: tot ? Number(((hits / tot) * 100).toFixed(1)) : null,
+      winZ: tot >= 5 ? Number(((hits - 0.5 * tot) / Math.sqrt(0.25 * tot)).toFixed(2)) : null,
+      todayTotal: tTot, todayHits: tHits,
+      last10: ha.slice(-10), streak: cur, best,
+      lvl: { cur: lvl, l1, l2, l3, busts },
+      rows: rows.slice(-40).reverse(),
+    };
   }
 
   const getSortedDraws = (gid) => Object.values(app.games[gid].draws).sort((a, b) => a.i.length !== b.i.length ? a.i.length - b.i.length : a.i.localeCompare(b.i));
@@ -614,6 +643,12 @@
         const nextP = addPeriod(sorted[sorted.length - 1].i, 1);
         gs.currentPeriod = nextP;
         if (!gs.preds[nextP]) gs.preds[nextP] = generateAll100(sorted, nextP);
+        // Freeze the active model's call into immutable ledger ONCE (never overwritten if model changes!)
+        if (!gs.ledger[nextP] && gs.preds[nextP] && gs.preds[nextP].p) {
+          const gmNow = getActiveModel(g.id);
+          const upNow = unpackPred(gs.preds[nextP].p[gmNow]);
+          if (upNow) gs.ledger[nextP] = { m: gmNow, s: upNow.s, p: upNow.p };
+        }
       }
       saveState();
       const gm = getActiveModel(g.id);
@@ -679,16 +714,17 @@
       ? `${maj} of ${bV + sV} models lean ${bV >= sV ? "BIG" : "SMALL"} · Avg across all 99 non-random models: ${avgPct ?? "—"}%.`
       : (gs.lastErr ? `Feed error: ${gs.lastErr}` : "Fetching live WinGo draws…");
 
-    document.getElementById("scoreTitle").textContent = `Live Accuracy — ${mInfo.name}`;
-    document.getElementById("scoreSaved").textContent = `${diag.n} draws saved`;
-    document.getElementById("kHit").textContent = st.hits; document.getElementById("kPct").textContent = st.winPct !== null ? `${st.winPct}% win` : "fresh start";
-    document.getElementById("kMiss").textContent = st.misses; document.getElementById("kTot").textContent = `${st.total} graded`;
-    document.getElementById("kToday").textContent = st.todayTotal ? `${Math.round((st.todayHits / st.todayTotal) * 100)}%` : "—";
-    document.getElementById("kTodaySub").textContent = `${st.todayHits}/${st.todayTotal}`;
-    document.getElementById("kStreak").textContent = st.streak; document.getElementById("kBest").textContent = `Best: ${st.best}`;
-    document.getElementById("last10Strip").innerHTML = st.last10.length ? st.last10.map((h) => `<span class="res-dot ${h ? "h" : "m"}">${h ? "✓" : "✕"}</span>`).join("") : `<span style="font-size:11.5px;color:var(--muted);">Waiting for next draw…</span>`;
-    const lv = st.lvl;
-    document.getElementById("lvlBox").innerHTML = `3-Level (next <strong>L${lv.cur}</strong>): <span class="green-t">L1 ${lv.l1}</span> · <span class="green-t">L2 ${lv.l2}</span> · <span class="green-t">L3 ${lv.l3}</span> · <span class="red-t">Busts ${lv.busts}</span>${st.winZ !== null ? ` · z=${st.winZ >= 0 ? "+" : ""}${st.winZ}` : ""}`;
+    const led = computeLedgerStats(curGame.id);
+    document.getElementById("scoreTitle").textContent = `My Real Ledger (${curGame.label})`;
+    document.getElementById("scoreSaved").textContent = `${diag.n} draws · locked forever`;
+    document.getElementById("kHit").textContent = led.hits; document.getElementById("kPct").textContent = led.winPct !== null ? `${led.winPct}% win` : "tracking";
+    document.getElementById("kMiss").textContent = led.misses; document.getElementById("kTot").textContent = `${led.total} graded`;
+    document.getElementById("kToday").textContent = led.todayTotal ? `${Math.round((led.todayHits / led.todayTotal) * 100)}%` : "—";
+    document.getElementById("kTodaySub").textContent = `${led.todayHits}/${led.todayTotal}`;
+    document.getElementById("kStreak").textContent = led.streak; document.getElementById("kBest").textContent = `Best: ${led.best}`;
+    document.getElementById("last10Strip").innerHTML = led.last10.length ? led.last10.map((h) => `<span class="res-dot ${h ? "h" : "m"}">${h ? "✓" : "✕"}</span>`).join("") : `<span style="font-size:11.5px;color:var(--muted);">Waiting for next graded ledger round…</span>`;
+    const lv = led.lvl;
+    document.getElementById("lvlBox").innerHTML = `3-Level (next <strong>L${lv.cur}</strong>): <span class="green-t">L1 ${lv.l1}</span> · <span class="green-t">L2 ${lv.l2}</span> · <span class="green-t">L3 ${lv.l3}</span> · <span class="red-t">Busts ${lv.busts}</span>${led.winZ !== null ? ` · z=${led.winZ >= 0 ? "+" : ""}${led.winZ}` : ""}`;
 
     document.getElementById("latestBalls").innerHTML = sorted.slice(-6).reverse().map((r) =>
       `<div class="ball-col"><span class="num ${dCls(r.n)}">${r.n}</span><div class="ball-lbl ${r.n >= 5 ? "b" : "s"}">${getSize(r.n)}</div><div class="ball-p">#${shortP(r.i, 4)}</div></div>`
@@ -730,18 +766,29 @@
     document.getElementById("freqSplit").textContent = diag.n ? `Big ${pctB}% (${diag.big}) · Small ${100 - pctB}% (${diag.small})` : "—";
     document.getElementById("freqBox").innerHTML = freq.map((c, d) => `<div class="fc"><div class="n">${c}</div><div class="bar" style="height:${Math.round((c / maxF) * 44) + (c ? 6 : 2)}px;background:${d === 0 ? "linear-gradient(180deg,#a855f7,#f43f5e)" : d === 5 ? "linear-gradient(180deg,#a855f7,#10b981)" : d % 2 ? "#10b981" : "#f43f5e"};opacity:${c ? 0.92 : 0.2};"></div><div class="d">${d}</div></div>`).join("");
 
-    document.getElementById("histTitle").textContent = `${curGame.title} — ${mInfo.name}`;
-    const filtered = sorted.slice(-40).reverse().filter((r) => {
-      const rec = gs.preds[r.i], up = rec && unpackPred(rec.p[activeModelId]);
-      if (app.histFilter === "hit") return up && up.s === getSize(r.n);
-      if (app.histFilter === "miss") return up && up.s !== getSize(r.n);
-      return true;
-    });
-    document.getElementById("histCount").textContent = `${filtered.length} shown`;
-    document.getElementById("histBody").innerHTML = filtered.length ? filtered.map((r) => {
-      const rec = gs.preds[r.i], up = rec && unpackPred(rec.p[activeModelId]), ok = up ? up.s === getSize(r.n) : null;
-      return `<tr><td class="mono">${shortP(r.i, 6)}</td><td><span class="num num-sm ${dCls(r.n)}">${r.n}</span></td><td><span class="chip ${r.n >= 5 ? "chip-big" : "chip-small"}">${getSize(r.n)}</span></td><td>${up ? `<span class="chip ${up.s === "Big" ? "chip-big" : "chip-small"}">${up.s}</span>` : "—"}</td><td>${ok === null ? `<span class="chip chip-pend">Feed</span>` : ok ? `<span class="chip chip-hit">HIT</span>` : `<span class="chip chip-miss">MISS</span>`}</td></tr>`;
-    }).join("") : `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:16px;">No matching rounds yet.</td></tr>`;
+    const lb = document.getElementById("ledgerModeBtn");
+    if (lb) lb.textContent = app.showLedger ? "View: My Ledger" : `View: ${mInfo.name}`;
+    document.getElementById("histTitle").textContent = app.showLedger ? `${curGame.title} — My Real Ledger` : `${curGame.title} — ${mInfo.name}`;
+    const nameOf = (mid) => (ALL_MODELS.find((m) => m.id === mid) || {}).name || mid;
+    if (app.showLedger) {
+      const lr = led.rows.filter((r) => app.histFilter === "hit" ? r.ok === 1 : app.histFilter === "miss" ? r.ok === 0 : true);
+      document.getElementById("histCount").textContent = `${lr.length} shown`;
+      document.getElementById("histBody").innerHTML = lr.length ? lr.map((r) =>
+        `<tr><td class="mono">${shortP(r.i, 6)}</td><td><span class="num num-sm ${dCls(r.n)}">${r.n}</span></td><td><span class="chip ${r.n >= 5 ? "chip-big" : "chip-small"}">${getSize(r.n)}</span></td><td><span class="chip ${r.s === "Big" ? "chip-big" : "chip-small"}">${r.s}</span> <span style="font-size:9px;color:var(--muted);">${nameOf(r.m)}</span></td><td>${r.ok ? `<span class="chip chip-hit">WIN</span>` : `<span class="chip chip-miss">LOSS</span>`}</td></tr>`
+      ).join("") : `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:16px;">Waiting for next locked ledger round…</td></tr>`;
+    } else {
+      const filtered = sorted.slice(-40).reverse().filter((r) => {
+        const rec = gs.preds[r.i], up = rec && unpackPred(rec.p[activeModelId]);
+        if (app.histFilter === "hit") return up && up.s === getSize(r.n);
+        if (app.histFilter === "miss") return up && up.s !== getSize(r.n);
+        return true;
+      });
+      document.getElementById("histCount").textContent = `${filtered.length} shown`;
+      document.getElementById("histBody").innerHTML = filtered.length ? filtered.map((r) => {
+        const rec = gs.preds[r.i], up = rec && unpackPred(rec.p[activeModelId]), ok = up ? up.s === getSize(r.n) : null;
+        return `<tr><td class="mono">${shortP(r.i, 6)}</td><td><span class="num num-sm ${dCls(r.n)}">${r.n}</span></td><td><span class="chip ${r.n >= 5 ? "chip-big" : "chip-small"}">${getSize(r.n)}</span></td><td>${up ? `<span class="chip ${up.s === "Big" ? "chip-big" : "chip-small"}">${up.s}</span>` : "—"}</td><td>${ok === null ? `<span class="chip chip-pend">Feed</span>` : ok ? `<span class="chip chip-hit">HIT</span>` : `<span class="chip chip-miss">MISS</span>`}</td></tr>`;
+      }).join("") : `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:16px;">No matching rounds yet.</td></tr>`;
+    }
   }
 
   const lastPolled = defMap(0);
@@ -761,8 +808,8 @@
   document.getElementById("resetPredBtn").addEventListener("click", () => document.getElementById("confirmBar").classList.toggle("open"));
   document.getElementById("confirmNo").addEventListener("click", () => document.getElementById("confirmBar").classList.remove("open"));
   document.getElementById("confirmYes").addEventListener("click", () => {
-    for (const g of GAMES) { app.games[g.id].preds = {}; const s = getSortedDraws(g.id); if (s.length) { const np = addPeriod(s[s.length - 1].i, 1); app.games[g.id].currentPeriod = np; app.games[g.id].preds[np] = generateAll100(s, np); } }
-    document.getElementById("confirmBar").classList.remove("open"); saveState(); render(); showToast("All 100 models restarted from 0!");
+    for (const g of GAMES) { app.games[g.id].preds = {}; app.games[g.id].ledger = {}; const s = getSortedDraws(g.id); if (s.length) { const np = addPeriod(s[s.length - 1].i, 1); app.games[g.id].currentPeriod = np; app.games[g.id].preds[np] = generateAll100(s, np); } }
+    document.getElementById("confirmBar").classList.remove("open"); saveState(); render(); showToast("All 100 models & ledger restarted from 0!");
   });
   document.getElementById("exportBtn").addEventListener("click", () => {
     const blob = new Blob([JSON.stringify(app.games)], { type: "application/json" }); const url = URL.createObjectURL(blob);
@@ -772,9 +819,10 @@
     document.querySelectorAll(".tab-btn").forEach((x) => x.classList.toggle("active", x === b));
     document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.id === "page-" + b.dataset.tab));
   }));
-  document.querySelectorAll(".fpill").forEach((b) => b.addEventListener("click", () => {
-    app.histFilter = b.dataset.f; document.querySelectorAll(".fpill").forEach((x) => x.classList.toggle("active", x === b)); render();
+  document.querySelectorAll(".fpill[data-f]").forEach((b) => b.addEventListener("click", () => {
+    app.histFilter = b.dataset.f; document.querySelectorAll(".fpill[data-f]").forEach((x) => x.classList.toggle("active", x === b)); render();
   }));
+  document.getElementById("ledgerModeBtn").addEventListener("click", () => { app.showLedger = !app.showLedger; render(); });
 
   loadState(); render(); for (const g of GAMES) lastPolled[g.id] = Date.now(); syncAll(false); setInterval(tick, 300);
 })();

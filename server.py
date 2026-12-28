@@ -213,6 +213,18 @@ def init_db() -> sqlite3.Connection:
         );
         CREATE INDEX IF NOT EXISTS idx_preds_game_issue ON predictions(game, issue);
         CREATE INDEX IF NOT EXISTS idx_preds_game_model ON predictions(game, model);
+
+        CREATE TABLE IF NOT EXISTS ledger (
+            game TEXT NOT NULL,
+            issue TEXT NOT NULL,
+            model TEXT NOT NULL,
+            pred_size TEXT NOT NULL,
+            p_big REAL NOT NULL,
+            actual_number INTEGER,
+            size_hit INTEGER,
+            created_ts REAL NOT NULL,
+            PRIMARY KEY (game, issue)
+        );
         """
     )
     conn.commit()
@@ -646,6 +658,15 @@ def poll_game_once(conn: sqlite3.Connection, game: Dict) -> bool:
                 """,
                 (num, get_size(num), get_color(num), num, gid, issue),
             )
+            conn.execute(
+                """
+                UPDATE ledger
+                SET actual_number=?,
+                    size_hit = CASE WHEN pred_size=? THEN 1 ELSE 0 END
+                WHERE game=? AND issue=? AND actual_number IS NULL
+                """,
+                (num, get_size(num), gid, issue),
+            )
 
         rows = fetch_digits(conn, gid)
         if rows:
@@ -665,6 +686,37 @@ def poll_game_once(conn: sqlite3.Connection, game: Dict) -> bool:
                     [(gid, next_issue, m_id, p["pred_size"], p["p_big"], p["pred_color"], p["pred_digit"], now)
                      for m_id, p in preds.items()],
                 )
+            # Permanently record the active #1 model's pick into immutable ledger ONCE (never overwritten!)
+            led_exists = conn.execute(
+                "SELECT 1 FROM ledger WHERE game=? AND issue=?", (gid, next_issue)
+            ).fetchone()
+            if not led_exists:
+                # Pick current top non-random model by Wilson score across graded predictions
+                elig = []
+                for m_id, tot_m, hits_m in conn.execute(
+                    """
+                    SELECT model, COUNT(*), COALESCE(SUM(size_hit), 0)
+                    FROM predictions WHERE game=? AND actual_number IS NOT NULL AND model!='random'
+                    GROUP BY model
+                    """,
+                    (gid,),
+                ).fetchall():
+                    if m_id in MODEL_ORDER and tot_m >= 1:
+                        elig.append((wilson_score(int(hits_m), int(tot_m), z=0.85), hits_m / tot_m, int(tot_m), m_id))
+                elig.sort(reverse=True)
+                chosen_m = elig[0][3] if elig else "meta_bayes"
+                row_p = conn.execute(
+                    "SELECT pred_size, p_big FROM predictions WHERE game=? AND issue=? AND model=?",
+                    (gid, next_issue, chosen_m),
+                ).fetchone()
+                if row_p:
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO ledger (game, issue, model, pred_size, p_big, created_ts)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (gid, next_issue, chosen_m, row_p[0], float(row_p[1]), now),
+                    )
             with STATE_LOCK:
                 RUNTIME_STATUS[gid] = {"last_sync": now, "last_error": None, "latest_issue": latest_issue, "current_period": next_issue}
         conn.commit()
@@ -814,11 +866,53 @@ def build_state_payload(conn: sqlite3.Connection) -> Dict:
         for _, num, _ in rows:
             freq[num] += 1
 
+        # Immutable Session Ledger stats & entries (wins/losses never change when model switches!)
+        led_rows = conn.execute(
+            """
+            SELECT issue, model, pred_size, p_big, actual_number, size_hit
+            FROM ledger
+            WHERE game=? AND actual_number IS NOT NULL
+            ORDER BY length(issue), issue
+            """,
+            (gid,),
+        ).fetchall()
+        l_tot = len(led_rows)
+        l_hits = sum(int(r[5]) for r in led_rows)
+        l_today = [r for r in led_rows if r[0].startswith(today)]
+        l_cur_s = l_best_s = 0
+        llvl = 1
+        ll1 = ll2 = ll3 = lbusts = 0
+        for r in led_rows:
+            if int(r[5]) == 1:
+                if llvl == 1: ll1 += 1
+                elif llvl == 2: ll2 += 1
+                else: ll3 += 1
+                llvl = 1; l_cur_s += 1
+                if l_cur_s > l_best_s: l_best_s = l_cur_s
+            else:
+                l_cur_s = 0
+                if llvl >= 3: lbusts += 1; llvl = 1
+                else: llvl += 1
+        ledger_stats = {
+            "total": l_tot, "hits": l_hits, "misses": l_tot - l_hits,
+            "win_pct": round((l_hits / l_tot) * 100.0, 1) if l_tot else None,
+            "win_z": round((l_hits - 0.5 * l_tot) / math.sqrt(0.25 * l_tot), 2) if l_tot >= 5 else None,
+            "today_total": len(l_today), "today_hits": sum(int(r[5]) for r in l_today),
+            "last10": [int(r[5]) for r in led_rows[-10:]],
+            "streak": l_cur_s, "best_streak": l_best_s,
+            "lvl": {"cur": llvl, "l1": ll1, "l2": ll2, "l3": ll3, "busts": lbusts},
+        }
+        ledger_recent = [
+            {"issue": r[0], "model": r[1], "pred_size": r[2], "number": int(r[4]), "size": get_size(int(r[4])), "hit": int(r[5])}
+            for r in reversed(led_rows[-40:])
+        ]
+
         games_out[gid] = {
             "id": gid, "label": g["label"], "title": g["title"], "period_ms": g["period_ms"],
             "current_period": cp, "latest_issue": rt.get("latest_issue"),
             "last_sync": rt.get("last_sync"), "last_error": rt.get("last_error"),
             "current_preds": current_preds, "leader_id": leader_id,
+            "ledger_stats": ledger_stats, "ledger_recent": ledger_recent,
             "consensus": consensus, "stats": stats, "diag": diag,
             "recent": recent, "freq": freq,
         }
