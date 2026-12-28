@@ -575,17 +575,17 @@ def select_regime_model(conn: sqlite3.Connection, gid: str, rows: List[Tuple[str
             r[0] += ok
             r[1] += 1
 
-    # Prefer models with >= 3 graded rounds inside the exact same regime
+    # Prefer models with >= 8 graded rounds inside the exact same regime (reduces lucky flips)
     reg_cands = []
     for m, (h, t) in reg_stats.items():
-        if t >= 3:
-            reg_cands.append((wilson_score(h, t, z=0.85), h / t, t, m))
+        if t >= 8:
+            reg_cands.append((wilson_score(h, t, z=1.0), h / t, t, m))
     if reg_cands:
         reg_cands.sort(reverse=True)
         return reg_cands[0][3], cur_regime, reg_cands[0][2]
 
     # Fallback: overall Wilson leader across all graded rounds
-    all_cands = [(wilson_score(h, t, z=0.85), h / t, t, m) for m, (h, t) in all_stats.items() if t >= 1]
+    all_cands = [(wilson_score(h, t, z=1.0), h / t, t, m) for m, (h, t) in all_stats.items() if t >= 1]
     if all_cands:
         all_cands.sort(reverse=True)
         return all_cands[0][3], cur_regime, 0
@@ -606,32 +606,35 @@ def generate_all_predictions(rows: List[Tuple[str, int, str]], next_issue: str) 
     lr_w3 = [0.0] * 12
     perc_w = [0.0] * 12
 
-    start = max(1, n - 80)  # fast online replay window for 100 models
+    # Longer warmup + softer learning rate + stronger regularization prevents 70%+ Big/Small drift
+    start = max(1, n - 180)
     for i in range(start, n):
         probs, feats = compute_97_base(digits, sizes, i, lr_w1, lr_w2, lr_w3, perc_w)
         y = sizes[i]
         for m in BASE_MODELS:
             p = clamp_p(probs[m])
             ok = (p >= 0.5) == (y == 1)
-            hedge_w[m] = 0.96 * hedge_w[m] * math.exp(0.22 * (1.0 if ok else -1.0)) + 0.04
-            log_post[m] = 0.96 * log_post[m] + math.log(p if y else 1.0 - p)
-        # Update online ML models
-        for w, lr in ((lr_w1, 0.12), (lr_w2, 0.06), (lr_w3, 0.025)):
+            hedge_w[m] = 0.90 * hedge_w[m] * math.exp(0.08 * (1.0 if ok else -1.0)) + 0.10
+            log_post[m] = 0.94 * log_post[m] + math.log(p if y else 1.0 - p)
+        # Update online ML models with stronger L2 reg to avoid bias drift
+        for w, lr in ((lr_w1, 0.05), (lr_w2, 0.025), (lr_w3, 0.012)):
             pr = sigmoid(sum(w[j] * feats[j] for j in range(12)))
             err = pr - float(y)
             for j in range(12):
-                w[j] -= lr * (err * feats[j] + 0.015 * w[j])
+                w[j] -= lr * (err * feats[j] + 0.06 * w[j])
         pred_bin = 1 if sum(perc_w[j] * feats[j] for j in range(12)) >= 0 else 0
         if pred_bin != y:
             sgn = 1.0 if y == 1 else -1.0
             for j in range(12):
-                perc_w[j] += 0.08 * sgn * feats[j]
+                perc_w[j] = 0.97 * perc_w[j] + 0.04 * sgn * feats[j]
 
     next_probs, _ = compute_97_base(digits, sizes, n, lr_w1, lr_w2, lr_w3, perc_w)
     h_sum = sum(hedge_w.values()) or 1.0
-    p_hedge = clamp_p(sigmoid(sum((hedge_w[m] / h_sum) * logit(next_probs[m]) for m in BASE_MODELS)))
+    lo_hedge = sum((hedge_w[m] / h_sum) * logit(next_probs[m]) for m in BASE_MODELS)
+    # Dampen correlated-model overconfidence (0.65x log-odds)
+    p_hedge = clamp_p(sigmoid(0.65 * lo_hedge))
     max_lp = max(log_post.values())
-    b_raw = {m: math.exp(max(-20.0, log_post[m] - max_lp)) for m in BASE_MODELS}
+    b_raw = {m: math.exp(max(-12.0, (log_post[m] - max_lp) * 0.5)) for m in BASE_MODELS}
     b_sum = sum(b_raw.values()) or 1.0
     p_bayes = clamp_p(sum((b_raw[m] / b_sum) * next_probs[m] for m in BASE_MODELS))
     p_rand = 0.51 if (stable_hash(f"rnd:{next_issue}") % 2 == 1) else 0.49
