@@ -73,6 +73,7 @@
   .ptab .pg { font-size: 9.5px; font-weight: 800; margin-top: 3px; display: inline-block; padding: 1px 6px; border-radius: 999px; }
   .ptab .pg.big { background: var(--big-soft); color: #fcd34d; }
   .ptab .pg.small { background: var(--small-soft); color: #7dd3fc; }
+  .ptab .pm { display: block; font-size: 8.5px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   /* Cards */
   .card {
@@ -394,12 +395,13 @@
 
   let data = null;
   let selGame = "WinGo_30S";
-  let selModel = "auto_best";
-  let autoPickBest = true;
+  const selModels = { WinGo_30S: "meta_bayes", WinGo_1M: "meta_bayes", WinGo_3M: "meta_bayes", WinGo_5M: "meta_bayes" };
+  const autoPickMap = { WinGo_30S: true, WinGo_1M: true, WinGo_3M: true, WinGo_5M: true };
   let histFilter = "all";
   let serverOffsetMs = 0;
   let lastSeenIssue = {};
   let toastTimer = null;
+  const activeModelFor = (gid) => (autoPickMap[gid] && data && data.games && data.games[gid] && data.games[gid].leader_id) ? data.games[gid].leader_id : (selModels[gid] || "meta_bayes");
 
   function showToast(msg, kind = "") {
     const el = document.getElementById("toast");
@@ -421,7 +423,8 @@
       if (g && g.recent && g.recent.length) {
         const newest = g.recent[0];
         if (lastSeenIssue[selGame] && lastSeenIssue[selGame] !== newest.issue) {
-          const p = newest.preds && newest.preds[selModel];
+          const curM = (autoPickMap[selGame] && g.leader_id) ? g.leader_id : (selModels[selGame] || "meta_bayes");
+          const p = newest.preds && newest.preds[curM];
           if (p && (p.hit === 1 || p.hit === 0)) {
             showToast(`${g.label} #${shortP(newest.issue, 4)}: ${newest.number} (${newest.size}) — ${p.hit === 1 ? "HIT ✓" : "MISS ✕"}`, p.hit === 1 ? "hit" : "miss");
           }
@@ -447,40 +450,43 @@
     const now = Date.now() + serverOffsetMs;
     const gids = ["WinGo_30S", "WinGo_1M", "WinGo_3M", "WinGo_5M"];
 
-    // Period selector tabs
+    // Period selector tabs — each period displays its OWN independent model & prediction!
     document.getElementById("periodTabs").innerHTML = gids.map((gid) => {
       const gg = data.games[gid];
       if (!gg) return "";
-      const cp = gg.current_preds[selModel] || gg.current_preds.meta_hedge;
+      const gm = activeModelFor(gid);
+      if (autoPickMap[gid] && gg.leader_id) selModels[gid] = gg.leader_id;
+      const gmInfo = (data.models || []).find((m) => m.id === gm) || { name: gm };
+      const cp = gg.current_preds[gm] || gg.current_preds.meta_bayes;
       const msLeft = gg.period_ms - (now % gg.period_ms);
       return `<button type="button" class="ptab ${gid === selGame ? "active" : ""}" data-g="${gid}">
         <span class="pn">${gg.label}</span>
         <span class="pt ${msLeft <= 6000 ? "urgent" : ""}" data-t="${gid}">${fmtTime(msLeft)}</span>
         <span class="pg ${cp ? (cp.size === "Big" ? "big" : "small") : ""}">${cp ? cp.size.toUpperCase() : "—"}</span>
+        <span class="pm">${gmInfo.name}</span>
       </button>`;
     }).join("");
     document.querySelectorAll(".ptab").forEach((b) => b.addEventListener("click", () => { selGame = b.dataset.g; render(); }));
 
     const g = data.games[selGame];
     if (!g) return;
-    if (autoPickBest && g.leader_id) {
-      selModel = g.leader_id;
-    }
+    const selModel = activeModelFor(selGame);
+    const isAuto = Boolean(autoPickMap[selGame]);
     const apBtn = document.getElementById("autoPickBtn");
     if (apBtn) {
-      apBtn.textContent = autoPickBest ? "★ Auto #1: ON" : "Auto #1: OFF";
-      apBtn.style.borderColor = autoPickBest ? "rgba(16,185,129,0.55)" : "";
-      apBtn.style.color = autoPickBest ? "#6ee7b7" : "";
+      apBtn.textContent = isAuto ? `★ Auto #1 (${g.label}): ON` : `Auto #1 (${g.label}): OFF`;
+      apBtn.style.borderColor = isAuto ? "rgba(16,185,129,0.55)" : "";
+      apBtn.style.color = isAuto ? "#6ee7b7" : "";
     }
     const mInfo = (data.models || []).find((m) => m.id === selModel) || { id: selModel, name: selModel, desc: "" };
-    const cp = g.current_preds[selModel] || g.current_preds.meta_hedge;
+    const cp = g.current_preds[selModel] || g.current_preds.meta_bayes;
     const st = g.stats[selModel] || { total: 0, hits: 0, misses: 0, win_pct: null, today_total: 0, today_hits: 0, last10: [], streak: 0, best_streak: 0 };
     const cons = g.consensus || { big_votes: 0, small_votes: 0, total_models: 0, winner: "Big", tier: "Wait", message: "" };
 
     // Hero
     document.getElementById("heroLbl").textContent = `${g.title} · Next Period`;
     document.getElementById("curPeriod").textContent = g.current_period || "—";
-    document.getElementById("activeModelLbl").textContent = `${autoPickBest ? "★ Auto #1 · " : ""}${mInfo.name} · Locked Pick`;
+    document.getElementById("activeModelLbl").textContent = `${isAuto ? `★ Auto #1 (${g.label}) · ` : `${g.label} Locked · `}${mInfo.name}`;
 
     const cb = document.getElementById("callBanner");
     cb.className = "call-banner " + (cp ? (cp.size === "Big" ? "big" : "small") : "");
@@ -563,10 +569,10 @@
       </div>`;
     }).join("");
     document.querySelectorAll(".model-row").forEach((row) => row.addEventListener("click", () => {
-      autoPickBest = false;
-      selModel = row.dataset.m;
+      autoPickMap[selGame] = false;
+      selModels[selGame] = row.dataset.m;
       render();
-      showToast(`Locked model: ${(data.models.find((x) => x.id === selModel) || {}).name || selModel}`);
+      showToast(`${g.label} locked: ${(data.models.find((x) => x.id === row.dataset.m) || {}).name || row.dataset.m}`);
     }));
 
     // Tab 3: Diagnostics + Frequency + Filtered History
@@ -631,9 +637,9 @@
   }
 
   document.getElementById("autoPickBtn").addEventListener("click", () => {
-    autoPickBest = !autoPickBest;
+    autoPickMap[selGame] = !autoPickMap[selGame];
     render();
-    showToast(autoPickBest ? "Auto #1 ON — following best live model" : "Auto #1 OFF — manual lock");
+    showToast(`${selGame.replace("WinGo_", "")} Auto #1 ${autoPickMap[selGame] ? "ON" : "OFF"}`);
   });
 
   // Tabs

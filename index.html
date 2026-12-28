@@ -71,6 +71,7 @@
   .ptab .pg { font-size: 9.5px; font-weight: 800; margin-top: 3px; display: inline-block; padding: 1px 6px; border-radius: 999px; }
   .ptab .pg.big { background: var(--big-soft); color: #fcd34d; }
   .ptab .pg.small { background: var(--small-soft); color: #7dd3fc; }
+  .ptab .pm { display: block; font-size: 8.5px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   .card {
     background: linear-gradient(180deg, rgba(24,34,61,0.94), rgba(13,20,38,0.97));
@@ -617,15 +618,17 @@
     return out;
   }
 
-  // State
+  // State (independent model + Auto #1 per period type!)
   const emptyGame = () => ({ draws: {}, preds: {}, currentPeriod: null, lastSync: 0, lastErr: null, fetching: false });
+  const defaultPerGame = (v) => Object.fromEntries(GAMES.map((g) => [g.id, v]));
   const app = {
     selGame: "WinGo_30S",
-    selModel: "auto_best",
-    autoPickBest: true,
+    selModels: defaultPerGame("meta_bayes"),
+    autoPick: defaultPerGame(true),
     histFilter: "all",
     games: Object.fromEntries(GAMES.map((g) => [g.id, emptyGame()]))
   };
+  const getActiveModel = (gid) => app.selModels[gid] || "meta_bayes";
 
   function loadState() {
     try {
@@ -633,8 +636,12 @@
       if (!raw) return;
       const p = JSON.parse(raw);
       if (p.selGame && app.games[p.selGame]) app.selGame = p.selGame;
-      if (p.selModel) app.selModel = p.selModel;
-      if (typeof p.autoPickBest === "boolean") app.autoPickBest = p.autoPickBest;
+      if (p.selModels && typeof p.selModels === "object") {
+        for (const g of GAMES) if (p.selModels[g.id]) app.selModels[g.id] = p.selModels[g.id];
+      }
+      if (p.autoPick && typeof p.autoPick === "object") {
+        for (const g of GAMES) if (typeof p.autoPick[g.id] === "boolean") app.autoPick[g.id] = p.autoPick[g.id];
+      }
       if (p.games) {
         for (const g of GAMES) {
           if (p.games[g.id]) {
@@ -658,7 +665,7 @@
         if (pKeys.length > 400) for (const k of pKeys.slice(0, pKeys.length - 400)) delete gs.preds[k];
         games[g.id] = { draws: gs.draws, preds: gs.preds, currentPeriod: gs.currentPeriod };
       }
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ selGame: app.selGame, selModel: app.selModel, autoPickBest: app.autoPickBest, games }));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ selGame: app.selGame, selModels: app.selModels, autoPick: app.autoPick, games }));
     } catch {}
   }
 
@@ -760,7 +767,8 @@
         if (!i || !Number.isInteger(n) || n < 0 || n > 9) continue;
         if (!gs.draws[i]) { gs.draws[i] = { i, n }; added++; newest = gs.draws[i]; }
       }
-      const { sorted, stats } = computeModelStats(g.id);
+      const { sorted, stats, leaderId } = computeModelStats(g.id);
+      if (app.autoPick[g.id] && leaderId) app.selModels[g.id] = leaderId;
       if (sorted.length) {
         const nextP = addPeriod(sorted[sorted.length - 1].i, 1);
         gs.currentPeriod = nextP;
@@ -773,8 +781,9 @@
         }
       }
       saveState();
-      if (g.id === app.selGame && added === 1 && newest && gs.preds[newest.i] && gs.preds[newest.i][app.selModel]) {
-        const ok = gs.preds[newest.i][app.selModel].s === getSize(newest.n);
+      const gm = getActiveModel(g.id);
+      if (g.id === app.selGame && added === 1 && newest && gs.preds[newest.i] && gs.preds[newest.i][gm]) {
+        const ok = gs.preds[newest.i][gm].s === getSize(newest.n);
         showToast(`${g.label} #${shortP(newest.i, 4)}: ${newest.n} (${getSize(newest.n)}) — ${ok ? "HIT ✓" : "MISS ✕"}`, ok ? "hit" : "miss");
       } else if (manual && g.id === app.selGame) {
         showToast(added ? `${g.label}: +${added} new` : `${g.label}: up to date`);
@@ -797,32 +806,44 @@
     pill.className = "status-pill " + (anyLive ? "live" : GAMES.every((g) => app.games[g.id].lastErr) ? "err" : "");
     document.getElementById("srvTxt").textContent = anyLive ? "Live 4/4" : (GAMES.every((g) => app.games[g.id].lastErr) ? "Offline" : "Connecting…");
 
-    const curGame = GAMES.find((g) => g.id === app.selGame) || GAMES[0];
-    const gs = app.games[curGame.id];
-    const { sorted, stats, leaderId } = computeModelStats(curGame.id);
-    if (app.autoPickBest && leaderId) app.selModel = leaderId;
+    // Compute independent model stats & Auto #1 leader for EVERY period type
+    const perGame = {};
+    for (const g of GAMES) {
+      const info = computeModelStats(g.id);
+      if (app.autoPick[g.id] && info.leaderId) app.selModels[g.id] = info.leaderId;
+      perGame[g.id] = info;
+    }
 
     document.getElementById("periodTabs").innerHTML = GAMES.map((g) => {
       const gg = app.games[g.id];
-      const cp = gg.currentPeriod && gg.preds[gg.currentPeriod] && gg.preds[gg.currentPeriod][app.selModel];
+      const gm = getActiveModel(g.id);
+      const gmInfo = ALL_MODELS.find((m) => m.id === gm) || ALL_MODELS[0];
+      const cp = gg.currentPeriod && gg.preds[gg.currentPeriod] && gg.preds[gg.currentPeriod][gm];
       const left = g.periodMs - (now % g.periodMs);
       return `<button type="button" class="ptab ${g.id === app.selGame ? "active" : ""}" data-g="${g.id}">
         <span class="pn">${g.label}</span>
         <span class="pt ${left <= 6000 ? "urgent" : ""}" data-t="${g.id}">${fmtTime(left)}</span>
         <span class="pg ${cp ? (cp.s === "Big" ? "big" : "small") : ""}">${cp ? cp.s.toUpperCase() : "—"}</span>
+        <span class="pm">${gmInfo.name}</span>
       </button>`;
     }).join("");
     document.querySelectorAll(".ptab").forEach((b) => b.addEventListener("click", () => { app.selGame = b.dataset.g; saveState(); render(); }));
 
-    const mInfo = ALL_MODELS.find((m) => m.id === app.selModel) || ALL_MODELS[0];
+    const curGame = GAMES.find((g) => g.id === app.selGame) || GAMES[0];
+    const gs = app.games[curGame.id];
+    const { sorted, stats } = perGame[curGame.id];
+    const activeModelId = getActiveModel(curGame.id);
+    const isAuto = Boolean(app.autoPick[curGame.id]);
+
+    const mInfo = ALL_MODELS.find((m) => m.id === activeModelId) || ALL_MODELS[0];
     const curPreds = (gs.currentPeriod && gs.preds[gs.currentPeriod]) || {};
-    const cp = curPreds[app.selModel];
-    const st = stats[app.selModel];
+    const cp = curPreds[activeModelId];
+    const st = stats[activeModelId];
     const diag = computeDiag(sorted);
 
     document.getElementById("heroLbl").textContent = `${curGame.title} · Next Period`;
     document.getElementById("curPeriod").textContent = gs.currentPeriod || "—";
-    document.getElementById("activeModelLbl").textContent = `${app.autoPickBest ? "★ Auto #1 · " : ""}${mInfo.name} · Locked Pick`;
+    document.getElementById("activeModelLbl").textContent = `${isAuto ? `★ Auto #1 (${curGame.label}) · ` : `${curGame.label} Locked · `}${mInfo.name}`;
 
     const cb = document.getElementById("callBanner");
     cb.className = "call-banner " + (cp ? (cp.s === "Big" ? "big" : "small") : "");
@@ -868,17 +889,17 @@
     ).join("");
 
     const apBtn = document.getElementById("autoPickBtn");
-    apBtn.textContent = app.autoPickBest ? "★ Auto #1: ON" : "Auto #1: OFF";
-    apBtn.style.borderColor = app.autoPickBest ? "rgba(16,185,129,0.55)" : "";
-    apBtn.style.color = app.autoPickBest ? "#6ee7b7" : "";
+    apBtn.textContent = isAuto ? `★ Auto #1 (${curGame.label}): ON` : `Auto #1 (${curGame.label}): OFF`;
+    apBtn.style.borderColor = isAuto ? "rgba(16,185,129,0.55)" : "";
+    apBtn.style.color = isAuto ? "#6ee7b7" : "";
 
     const ranked = ALL_MODELS.slice().sort((a, b) => (stats[b.id].wilson - stats[a.id].wilson) || ((stats[b.id].winPct ?? -1) - (stats[a.id].winPct ?? -1)));
     document.getElementById("modelsList").innerHTML = ranked.map((m, idx) => {
       const s = stats[m.id], np = curPreds[m.id];
       const dots = s.last10.slice(-8).map((h) => `<span class="md ${h ? "h" : "m"}"></span>`).join("");
-      return `<div class="model-row ${m.id === app.selModel ? "active" : ""}" data-m="${m.id}">
+      return `<div class="model-row ${m.id === activeModelId ? "active" : ""}" data-m="${m.id}">
         <div class="mr-left">
-          <div class="mr-name">#${idx + 1} ${m.name} ${m.id === "random" ? '<span class="chip chip-base">Baseline</span>' : ""} ${m.id === app.selModel ? '<span class="chip chip-hit" style="font-size:9px;padding:1px 5px;">Active</span>' : ""}</div>
+          <div class="mr-name">#${idx + 1} ${m.name} ${m.id === "random" ? '<span class="chip chip-base">Baseline</span>' : ""} ${m.id === activeModelId ? '<span class="chip chip-hit" style="font-size:9px;padding:1px 5px;">Active</span>' : ""}</div>
           <div class="mr-desc">${m.desc}</div>
           <div style="margin-top:4px;display:flex;align-items:center;gap:6px;">
             <span class="mini-dots">${dots}</span>
@@ -892,8 +913,10 @@
       </div>`;
     }).join("");
     document.querySelectorAll(".model-row").forEach((el) => el.addEventListener("click", () => {
-      app.autoPickBest = false; app.selModel = el.dataset.m; saveState(); render();
-      showToast(`Locked: ${(ALL_MODELS.find((x) => x.id === app.selModel) || {}).name}`);
+      app.autoPick[curGame.id] = false;
+      app.selModels[curGame.id] = el.dataset.m;
+      saveState(); render();
+      showToast(`${curGame.label} locked: ${(ALL_MODELS.find((x) => x.id === el.dataset.m) || {}).name}`);
     }));
 
     document.getElementById("diagSpan").textContent = `${diag.days}d · ${diag.n} draws`;
@@ -905,7 +928,7 @@
 
     document.getElementById("histTitle").textContent = `${curGame.title} — ${mInfo.name}`;
     const filtered = sorted.slice(-40).reverse().filter((r) => {
-      const p = gs.preds[r.i] && gs.preds[r.i][app.selModel];
+      const p = gs.preds[r.i] && gs.preds[r.i][activeModelId];
       if (app.histFilter === "hit") return p && p.s === getSize(r.n);
       if (app.histFilter === "miss") return p && p.s !== getSize(r.n);
       return true;
@@ -913,7 +936,7 @@
     document.getElementById("histCount").textContent = `${filtered.length} shown`;
     document.getElementById("histBody").innerHTML = filtered.length
       ? filtered.map((r) => {
-          const p = gs.preds[r.i] && gs.preds[r.i][app.selModel];
+          const p = gs.preds[r.i] && gs.preds[r.i][activeModelId];
           const ok = p ? p.s === getSize(r.n) : null;
           return `<tr><td class="mono">${shortP(r.i, 6)}</td><td><span class="num num-sm ${dCls(r.n)}">${r.n}</span></td><td><span class="chip ${r.n >= 5 ? "chip-big" : "chip-small"}">${getSize(r.n)}</span></td><td>${p ? `<span class="chip ${p.s === "Big" ? "chip-big" : "chip-small"}">${p.s}</span>` : "—"}</td><td>${ok === null ? `<span class="chip chip-pend">Feed</span>` : ok ? `<span class="chip chip-hit">HIT</span>` : `<span class="chip chip-miss">MISS</span>`}</td></tr>`;
         }).join("")
@@ -942,7 +965,12 @@
   }
 
   document.getElementById("srvPill").addEventListener("click", () => syncAll(true));
-  document.getElementById("autoPickBtn").addEventListener("click", () => { app.autoPickBest = !app.autoPickBest; saveState(); render(); showToast(app.autoPickBest ? "Auto #1 ON" : "Auto #1 OFF"); });
+  document.getElementById("autoPickBtn").addEventListener("click", () => {
+    const gid = app.selGame;
+    app.autoPick[gid] = !app.autoPick[gid];
+    saveState(); render();
+    showToast(`${gid.replace("WinGo_", "")} Auto #1 ${app.autoPick[gid] ? "ON" : "OFF"}`);
+  });
   document.getElementById("resetPredBtn").addEventListener("click", () => document.getElementById("confirmBar").classList.toggle("open"));
   document.getElementById("confirmNo").addEventListener("click", () => document.getElementById("confirmBar").classList.remove("open"));
   document.getElementById("confirmYes").addEventListener("click", () => {
