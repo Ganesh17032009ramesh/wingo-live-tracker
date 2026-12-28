@@ -490,8 +490,7 @@
     // Hero
     document.getElementById("heroLbl").textContent = `${g.title} · Next Period`;
     document.getElementById("curPeriod").textContent = g.current_period || "—";
-    const reg = g.regime || { name: "Balanced", samples: 0 };
-    document.getElementById("activeModelLbl").textContent = `${isAuto ? `★ Regime: ${reg.name} → ` : `${g.label} Locked · `}${mInfo.name}`;
+    document.getElementById("activeModelLbl").textContent = `${isAuto ? `★ Top #1 (${g.label}) · ` : `${g.label} Locked · `}${mInfo.name}`;
 
     const cb = document.getElementById("callBanner");
     cb.className = "call-banner " + (cp ? (cp.size === "Big" ? "big" : "small") : "");
@@ -511,7 +510,7 @@
     const tb = document.getElementById("tierBadge");
     tb.textContent = cons.tier;
     tb.className = "tier-badge " + (cons.tier === "Strong Lean" ? "tier-strong" : cons.tier === "Moderate" ? "tier-mod" : "tier-split");
-    document.getElementById("tipBox").textContent = `${cons.message}${reg.samples ? ` Pre-selected for "${reg.name}" pattern (${reg.samples} past matches).` : " Warming up regime history."} (Real outcomes are server-side.)`;
+    document.getElementById("tipBox").textContent = `${cons.message} Using Top #1 ranked model for ${g.label} (My Real Ledger keeps all past wins & losses).`;
 
     // Scoreboard — ALWAYS uses permanent immutable Ledger (wins/losses never disappear when model switches!)
     const ledSt = g.ledger_stats || st;
