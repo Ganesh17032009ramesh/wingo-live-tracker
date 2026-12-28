@@ -514,6 +514,84 @@ def pick_color_and_digit(digits: List[int], pred_size: str, issue: str) -> Tuple
     return col, cands[0][2]
 
 
+def classify_regime(sizes: List[int]) -> str:
+    """Classify the current pattern state strictly from previous draws (before the next round)."""
+    n = len(sizes)
+    if n < 4:
+        return "Balanced"
+    last_s = sizes[-1]
+    streak = 0
+    for i in range(n - 1, -1, -1):
+        if sizes[i] == last_s:
+            streak += 1
+        else:
+            break
+    alt = 1
+    for i in range(n - 1, 0, -1):
+        if sizes[i] != sizes[i - 1]:
+            alt += 1
+        else:
+            break
+    if streak >= 3:
+        return "Streaky"
+    if alt >= 3:
+        return "Choppy"
+    win = sizes[max(0, n - 12):]
+    sw = sum(1 for i in range(1, len(win)) if win[i] != win[i - 1])
+    sw_rate = sw / max(1, len(win) - 1)
+    if sw_rate >= 0.65:
+        return "Choppy"
+    if sw_rate <= 0.35:
+        return "Streaky"
+    big_ratio = sum(win) / len(win)
+    if big_ratio >= 0.72 or big_ratio <= 0.28:
+        return "Skewed"
+    return "Balanced"
+
+
+def select_regime_model(conn: sqlite3.Connection, gid: str, rows: List[Tuple[str, int, str]]) -> Tuple[str, str, int]:
+    """Choose the best model for the CURRENT regime *before* the draw lands (never after losing!)."""
+    sizes = [1 if r[1] >= 5 else 0 for r in rows]
+    cur_regime = classify_regime(sizes)
+    # Map each past issue -> the regime that existed strictly BEFORE that issue
+    issue_regime: Dict[str, str] = {}
+    for i in range(1, len(rows)):
+        issue_regime[rows[i][0]] = classify_regime(sizes[:i])
+
+    reg_stats: Dict[str, List[int]] = {}
+    all_stats: Dict[str, List[int]] = {}
+    for iss, model, sh in conn.execute(
+        "SELECT issue, model, size_hit FROM predictions WHERE game=? AND actual_number IS NOT NULL AND model!='random'",
+        (gid,),
+    ).fetchall():
+        if model not in MODEL_ORDER:
+            continue
+        ok = int(sh)
+        a = all_stats.setdefault(model, [0, 0])
+        a[0] += ok
+        a[1] += 1
+        if issue_regime.get(iss) == cur_regime:
+            r = reg_stats.setdefault(model, [0, 0])
+            r[0] += ok
+            r[1] += 1
+
+    # Prefer models with >= 3 graded rounds inside the exact same regime
+    reg_cands = []
+    for m, (h, t) in reg_stats.items():
+        if t >= 3:
+            reg_cands.append((wilson_score(h, t, z=0.85), h / t, t, m))
+    if reg_cands:
+        reg_cands.sort(reverse=True)
+        return reg_cands[0][3], cur_regime, reg_cands[0][2]
+
+    # Fallback: overall Wilson leader across all graded rounds
+    all_cands = [(wilson_score(h, t, z=0.85), h / t, t, m) for m, (h, t) in all_stats.items() if t >= 1]
+    if all_cands:
+        all_cands.sort(reverse=True)
+        return all_cands[0][3], cur_regime, 0
+    return "meta_bayes", cur_regime, 0
+
+
 def generate_all_predictions(rows: List[Tuple[str, int, str]], next_issue: str) -> Dict[str, Dict]:
     digits = [r[1] for r in rows]
     sizes = [1 if d >= 5 else 0 for d in digits]
@@ -686,25 +764,12 @@ def poll_game_once(conn: sqlite3.Connection, game: Dict) -> bool:
                     [(gid, next_issue, m_id, p["pred_size"], p["p_big"], p["pred_color"], p["pred_digit"], now)
                      for m_id, p in preds.items()],
                 )
-            # Permanently record the active #1 model's pick into immutable ledger ONCE (never overwritten!)
+            # Permanently record the PRE-ROUND REGIME-SELECTED model's pick into immutable ledger ONCE!
             led_exists = conn.execute(
                 "SELECT 1 FROM ledger WHERE game=? AND issue=?", (gid, next_issue)
             ).fetchone()
             if not led_exists:
-                # Pick current top non-random model by Wilson score across graded predictions
-                elig = []
-                for m_id, tot_m, hits_m in conn.execute(
-                    """
-                    SELECT model, COUNT(*), COALESCE(SUM(size_hit), 0)
-                    FROM predictions WHERE game=? AND actual_number IS NOT NULL AND model!='random'
-                    GROUP BY model
-                    """,
-                    (gid,),
-                ).fetchall():
-                    if m_id in MODEL_ORDER and tot_m >= 1:
-                        elig.append((wilson_score(int(hits_m), int(tot_m), z=0.85), hits_m / tot_m, int(tot_m), m_id))
-                elig.sort(reverse=True)
-                chosen_m = elig[0][3] if elig else "meta_bayes"
+                chosen_m, _, _ = select_regime_model(conn, gid, rows)
                 row_p = conn.execute(
                     "SELECT pred_size, p_big FROM predictions WHERE game=? AND issue=? AND model=?",
                     (gid, next_issue, chosen_m),
@@ -828,9 +893,9 @@ def build_state_payload(conn: sqlite3.Connection) -> Dict:
         rated = [stats[m]["win_pct"] for m in MODEL_ORDER if m != "random" and stats[m]["win_pct"] is not None]
         avg_win_pct = round(sum(rated) / len(rated), 1) if rated else None
 
-        eligible = [m for m in MODEL_ORDER if m != "random" and stats[m]["total"] >= 1]
-        eligible.sort(key=lambda m: (stats[m]["wilson"], stats[m]["win_pct"] or -1.0, stats[m]["total"]), reverse=True)
-        leader_id = eligible[0] if eligible else "meta_bayes"
+        # Pre-round regime router (predicts which model fits the CURRENT pattern state before draw!)
+        regime_model_id, cur_regime, reg_samples = select_regime_model(conn, gid, rows)
+        leader_id = regime_model_id
 
         non_rand = [v for k, v in current_preds.items() if k != "random"]
         b_v = sum(1 for v in non_rand if v["size"] == "Big")
@@ -912,6 +977,7 @@ def build_state_payload(conn: sqlite3.Connection) -> Dict:
             "current_period": cp, "latest_issue": rt.get("latest_issue"),
             "last_sync": rt.get("last_sync"), "last_error": rt.get("last_error"),
             "current_preds": current_preds, "leader_id": leader_id,
+            "regime": {"name": cur_regime, "model_id": regime_model_id, "samples": reg_samples},
             "ledger_stats": ledger_stats, "ledger_recent": ledger_recent,
             "consensus": consensus, "stats": stats, "diag": diag,
             "recent": recent, "freq": freq,

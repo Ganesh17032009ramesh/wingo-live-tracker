@@ -569,11 +569,35 @@
 
   const getSortedDraws = (gid) => Object.values(app.games[gid].draws).sort((a, b) => a.i.length !== b.i.length ? a.i.length - b.i.length : a.i.localeCompare(b.i));
 
+  function classifyRegime(sizes) {
+    const n = sizes.length;
+    if (n < 4) return "Balanced";
+    const lastS = sizes[n - 1];
+    let streak = 0; for (let i = n - 1; i >= 0 && sizes[i] === lastS; i--) streak++;
+    let alt = 1; for (let i = n - 1; i >= 1 && sizes[i] !== sizes[i - 1]; i--) alt++;
+    if (streak >= 3) return "Streaky";
+    if (alt >= 3) return "Choppy";
+    const win = sizes.slice(Math.max(0, n - 12));
+    let sw = 0; for (let i = 1; i < win.length; i++) if (win[i] !== win[i - 1]) sw++;
+    const swR = sw / Math.max(1, win.length - 1);
+    if (swR >= 0.65) return "Choppy";
+    if (swR <= 0.35) return "Streaky";
+    const br = win.reduce((a, b) => a + b, 0) / win.length;
+    if (br >= 0.72 || br <= 0.28) return "Skewed";
+    return "Balanced";
+  }
+
   function computeStats(gid) {
     const gs = app.games[gid], sorted = getSortedDraws(gid), today = todayUtc();
+    const sizes = sorted.map((r) => (r.n >= 5 ? 1 : 0));
+    const curRegime = classifyRegime(sizes);
+    const issueRegime = {};
+    for (let i = 1; i < sorted.length; i++) issueRegime[sorted[i].i] = classifyRegime(sizes.slice(0, i));
+
     const stats = {};
+    const regStats = {};
     for (const m of MODEL_ORDER) {
-      let tot = 0, hits = 0, tTot = 0, tHits = 0, hiTot = 0, hiHits = 0, cur = 0, best = 0, lvl = 1, l1 = 0, l2 = 0, l3 = 0, busts = 0;
+      let tot = 0, hits = 0, rt = 0, rh = 0, tTot = 0, tHits = 0, hiTot = 0, hiHits = 0, cur = 0, best = 0, lvl = 1, l1 = 0, l2 = 0, l3 = 0, busts = 0;
       const ha = [];
       for (const r of sorted) {
         const rec = gs.preds[r.i];
@@ -581,11 +605,13 @@
         if (!up) continue;
         const ok = (up.s === getSize(r.n)) ? 1 : 0;
         tot++; hits += ok; ha.push(ok);
+        if (issueRegime[r.i] === curRegime) { rt++; rh += ok; }
         if (r.i.startsWith(today)) { tTot++; tHits += ok; }
         if (Math.abs(up.p - 0.5) >= 0.06) { hiTot++; hiHits += ok; }
         if (ok) { if (lvl === 1) l1++; else if (lvl === 2) l2++; else l3++; lvl = 1; cur++; if (cur > best) best = cur; }
         else { cur = 0; if (lvl >= 3) { busts++; lvl = 1; } else lvl++; }
       }
+      regStats[m] = { t: rt, h: rh, w: rt ? wilson(rh, rt, 0.85) : 0 };
       stats[m] = {
         total: tot, hits, misses: tot - hits,
         winPct: tot ? Number(((hits / tot) * 100).toFixed(1)) : null,
@@ -596,11 +622,16 @@
         last10: ha.slice(-10), streak: cur, best, lvl: { cur: lvl, l1, l2, l3, busts },
       };
     }
-    const eligible = MODEL_ORDER.filter((m) => m !== "random" && stats[m].total >= 1)
+    // Pre-round regime router: choose model with best past record in the CURRENT regime BEFORE draw!
+    const regElig = MODEL_ORDER.filter((m) => m !== "random" && regStats[m].t >= 3)
+      .sort((a, b) => (regStats[b].w - regStats[a].w) || (regStats[b].t - regStats[a].t));
+    const overallElig = MODEL_ORDER.filter((m) => m !== "random" && stats[m].total >= 1)
       .sort((a, b) => (stats[b].wilson - stats[a].wilson) || ((stats[b].winPct ?? -1) - (stats[a].winPct ?? -1)) || (stats[b].total - stats[a].total));
+    const leaderId = regElig.length ? regElig[0] : (overallElig[0] || "meta_bayes");
+    const regSamples = regElig.length ? regStats[leaderId].t : 0;
     const rated = MODEL_ORDER.filter((m) => m !== "random" && stats[m].winPct !== null).map((m) => stats[m].winPct);
     const avgPct = rated.length ? Number((rated.reduce((a, b) => a + b, 0) / rated.length).toFixed(1)) : null;
-    return { sorted, stats, leaderId: eligible[0] || "meta_bayes", avgPct };
+    return { sorted, stats, leaderId, avgPct, regime: { name: curRegime, samples: regSamples } };
   }
 
   function computeDiag(sorted) {
@@ -682,7 +713,7 @@
     document.querySelectorAll(".ptab").forEach((b) => b.addEventListener("click", () => { app.selGame = b.dataset.g; saveState(); render(); }));
 
     const curGame = GAMES.find((g) => g.id === app.selGame) || GAMES[0], gs = app.games[curGame.id];
-    const { sorted, stats, avgPct } = perGame[curGame.id];
+    const { sorted, stats, avgPct, regime } = perGame[curGame.id];
     const activeModelId = getActiveModel(curGame.id), isAuto = Boolean(app.autoPick[curGame.id]);
     const mInfo = ALL_MODELS.find((m) => m.id === activeModelId) || ALL_MODELS[0];
     const curRec = gs.currentPeriod && gs.preds[gs.currentPeriod];
@@ -692,7 +723,7 @@
 
     document.getElementById("heroLbl").textContent = `${curGame.title} · Next Period`;
     document.getElementById("curPeriod").textContent = gs.currentPeriod || "—";
-    document.getElementById("activeModelLbl").textContent = `${isAuto ? `★ Auto #1 (${curGame.label}) · ` : `${curGame.label} Locked · `}${mInfo.name}`;
+    document.getElementById("activeModelLbl").textContent = `${isAuto ? `★ Regime: ${regime.name} → ` : `${curGame.label} Locked · `}${mInfo.name}`;
 
     const cb = document.getElementById("callBanner");
     cb.className = "call-banner " + (cp ? (cp.s === "Big" ? "big" : "small") : "");
@@ -711,7 +742,7 @@
     const tb = document.getElementById("tierBadge"); tb.textContent = tier;
     tb.className = "tier-badge " + (tier === "Strong Lean" ? "tier-strong" : tier === "Moderate" ? "tier-mod" : "tier-split");
     document.getElementById("tipBox").textContent = (bV + sV)
-      ? `${maj} of ${bV + sV} models lean ${bV >= sV ? "BIG" : "SMALL"} · Avg across all 99 non-random models: ${avgPct ?? "—"}%.`
+      ? `${maj} of ${bV + sV} models lean ${bV >= sV ? "BIG" : "SMALL"}${regime.samples ? ` · Pre-selected for "${regime.name}" (${regime.samples} matches)` : " · Warming up regime"} · Avg: ${avgPct ?? "—"}%.`
       : (gs.lastErr ? `Feed error: ${gs.lastErr}` : "Fetching live WinGo draws…");
 
     const led = computeLedgerStats(curGame.id);
