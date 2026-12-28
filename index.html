@@ -590,13 +590,13 @@
     let bestM = "meta_bayes", bestS = -1;
     for (const m of Object.keys(cand)) {
       const [h, t] = (liveScores && liveScores[m]) || [0, 0];
-      if (t >= 6) { const sc = wilson(h, t, 0.85); if (sc > bestS) { bestS = sc; bestM = m; } }
+      if (t >= 1) { const sc = wilson(h, t, 0.85); if (sc > bestS) { bestS = sc; bestM = m; } }
     }
     const pAuto = cand[bestM] ?? pBayes;
 
     const scoredBase = BASE_MODELS.map((m) => {
       const [h, t] = (liveScores && liveScores[m]) || [0, 0];
-      return t >= 6 ? [wilson(h, t, 0.85), m] : null;
+      return t >= 1 ? [wilson(h, t, 0.85), m] : null;
     }).filter(Boolean).sort((a, b) => b[0] - a[0]).slice(0, 5);
     let pTop5 = pBayes;
     if (scoredBase.length) {
@@ -698,11 +698,14 @@
         lvl: { cur: lvl, l1, l2, l3, busts },
       };
     }
-    let leaderId = "meta_bayes", bestW = -1;
-    for (const m of MODEL_ORDER) {
-      if (m === "random" || m === "auto_best") continue;
-      if (stats[m].total >= 6 && stats[m].wilson > bestW) { bestW = stats[m].wilson; leaderId = m; }
-    }
+    // Always match the exact #1 non-random model shown at the top of the leaderboard
+    const eligible = MODEL_ORDER.filter((m) => m !== "random" && m !== "auto_best" && stats[m].total >= 1);
+    eligible.sort((a, b) =>
+      (stats[b].wilson - stats[a].wilson) ||
+      ((stats[b].winPct ?? -1) - (stats[a].winPct ?? -1)) ||
+      (stats[b].total - stats[a].total)
+    );
+    const leaderId = eligible.length ? eligible[0] : "meta_bayes";
     return { sorted, stats, leaderId };
   }
 

@@ -566,7 +566,7 @@ def generate_all_predictions(
     if live_recent_scores:
         for m, p_val in candidate_map.items():
             hits, tot = live_recent_scores.get(m, (0, 0))
-            if tot >= 6:
+            if tot >= 1:
                 sc = wilson_score(hits, tot, z=0.85)
                 if sc > best_score:
                     best_score = sc
@@ -578,7 +578,7 @@ def generate_all_predictions(
     if live_recent_scores:
         for m in BASE_MODELS:
             hits, tot = live_recent_scores.get(m, (0, 0))
-            if tot >= 6:
+            if tot >= 1:
                 sc = wilson_score(hits, tot, z=0.85)
                 scored_base.append((sc, m))
     scored_base.sort(reverse=True)
@@ -881,16 +881,14 @@ def build_state_payload(conn: sqlite3.Connection, selected_game: str | None = No
                 "lvl": {"cur": lvl, "l1": l1_w, "l2": l2_w, "l3": l3_w, "busts": busts},
             }
 
-        # Pick the #1 best non-random live model by Wilson score (fair ranking)
-        leader_id = "meta_bayes"
-        leader_score = -1.0
-        for m_id in MODEL_ORDER:
-            if m_id in ("random", "auto_best"):
-                continue
-            st_m = stats.get(m_id) or {}
-            if (st_m.get("total") or 0) >= 6 and (st_m.get("wilson") or 0.0) > leader_score:
-                leader_score = st_m["wilson"]
-                leader_id = m_id
+        # Always match the exact #1 non-random model shown at the top of the leaderboard
+        eligible = [m_id for m_id in MODEL_ORDER if m_id not in ("random", "auto_best") and (stats.get(m_id, {}).get("total") or 0) >= 1]
+        eligible.sort(key=lambda m_id: (
+            stats[m_id].get("wilson") or 0.0,
+            stats[m_id].get("win_pct") if stats[m_id].get("win_pct") is not None else -1.0,
+            stats[m_id].get("total") or 0,
+        ), reverse=True)
+        leader_id = eligible[0] if eligible else "meta_bayes"
 
         # Consensus summary across all non-random models
         non_rand = [v for k, v in current_preds.items() if k != "random"]
