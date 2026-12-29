@@ -772,6 +772,110 @@ def collector_loop() -> None:
         time.sleep(0.8)
 
 
+def _issue_to_end_ts(issue: str, period_ms: int) -> int | None:
+    try:
+        if len(issue) < 12 or not issue[:8].isdigit() or not issue[-4:].isdigit():
+            return None
+        d = datetime.strptime(issue[:8], "%Y%m%d").replace(tzinfo=timezone.utc)
+        idx = int(issue[-4:])
+        return int(d.timestamp()) + idx * (period_ms // 1000)
+    except Exception:
+        return None
+
+
+def _pearson(xs: List[float], ys: List[float]) -> float | None:
+    n = len(xs)
+    if n < 5:
+        return None
+    mx = sum(xs) / n
+    my = sum(ys) / n
+    num = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+    dx = math.sqrt(sum((x - mx) ** 2 for x in xs))
+    dy = math.sqrt(sum((y - my) ** 2 for y in ys))
+    return round(num / (dx * dy), 3) if (dx > 0 and dy > 0) else 0.0
+
+
+def _compute_pair_corr(map1: Dict[int, int], map2: Dict[int, int], label1: str, label2: str) -> Dict:
+    common = sorted(set(map1.keys()) & set(map2.keys()))
+    n = len(common)
+    if n == 0:
+        return {"pair": f"{label1} ↔ {label2}", "n": 0, "same_size_pct": None, "same_color_pct": None,
+                "z": None, "size_r": None, "digit_r": None, "verdict": "No overlaps"}
+    s1 = [1 if map1[t] >= 5 else 0 for t in common]
+    s2 = [1 if map2[t] >= 5 else 0 for t in common]
+    c1 = [map1[t] % 2 for t in common]
+    c2 = [map2[t] % 2 for t in common]
+    d1 = [float(map1[t]) for t in common]
+    d2 = [float(map2[t]) for t in common]
+    same_s = sum(1 for a, b in zip(s1, s2) if a == b)
+    same_c = sum(1 for a, b in zip(c1, c2) if a == b)
+    z = round((same_s - 0.5 * n) / math.sqrt(0.25 * n), 2) if n >= 5 else None
+    sr = _pearson([float(x) for x in s1], [float(x) for x in s2])
+    dr = _pearson(d1, d2)
+    verdict = "Need more" if n < 15 else ("Significant" if (z is not None and abs(z) >= 1.96) else "Independent")
+    return {
+        "pair": f"{label1} ↔ {label2}", "n": n,
+        "same_size_pct": round(100.0 * same_s / n, 1),
+        "same_color_pct": round(100.0 * same_c / n, 1),
+        "z": z, "size_r": sr, "digit_r": dr, "verdict": verdict,
+    }
+
+
+def compute_cross_period_and_monthly(conn: sqlite3.Connection) -> Tuple[List[Dict], List[Dict]]:
+    ts_maps: Dict[str, Dict[int, int]] = {}
+    monthly_raw: Dict[str, Dict[str, List[Tuple[str, int, str]]]] = {}
+    monthly_ts: Dict[str, Dict[str, Dict[int, int]]] = {}
+
+    for g in GAMES:
+        gid = g["id"]
+        rows = fetch_digits(conn, gid)
+        tmap: Dict[int, int] = {}
+        for iss, num, col in rows:
+            ts = _issue_to_end_ts(iss, g["period_ms"])
+            if ts is not None:
+                tmap[ts] = num
+            mk = f"{iss[:4]}-{iss[4:6]}" if (len(iss) >= 6 and iss[:6].isdigit()) else datetime.now(timezone.utc).strftime("%Y-%m")
+            monthly_raw.setdefault(mk, {}).setdefault(gid, []).append((iss, num, col))
+            if ts is not None:
+                monthly_ts.setdefault(mk, {}).setdefault(gid, {})[ts] = num
+        ts_maps[gid] = tmap
+
+    cross_all = []
+    for i in range(len(GAMES)):
+        for j in range(i + 1, len(GAMES)):
+            g1, g2 = GAMES[i], GAMES[j]
+            cross_all.append(_compute_pair_corr(ts_maps[g1["id"]], ts_maps[g2["id"]], g1["label"], g2["label"]))
+
+    # Monthly breakdown (latest months first — retains ALL months, highlights last 2+ months)
+    monthly = []
+    for mk in sorted(monthly_raw.keys(), reverse=True):
+        g_stats = {}
+        for g in GAMES:
+            gid = g["id"]
+            g_rows = monthly_raw[mk].get(gid, [])
+            diag = compute_randomness_diag(g_rows)
+            g_stats[gid] = {
+                "label": g["label"],
+                "n": diag["n"],
+                "days": diag["days"],
+                "big_pct": round(100.0 * diag["big"] / diag["n"], 1) if diag["n"] else None,
+                "runs_z": diag["runs_z"],
+                "lag1_corr": diag["lag1_corr"],
+            }
+        m_pairs = []
+        mt = monthly_ts.get(mk, {})
+        for i in range(len(GAMES)):
+            for j in range(i + 1, len(GAMES)):
+                g1, g2 = GAMES[i], GAMES[j]
+                if g1["id"] in mt and g2["id"] in mt:
+                    c_res = _compute_pair_corr(mt[g1["id"]], mt[g2["id"]], g1["label"], g2["label"])
+                    if c_res["n"] > 0:
+                        m_pairs.append(c_res)
+        monthly.append({"month": mk, "games": g_stats, "cross": m_pairs})
+
+    return cross_all, monthly
+
+
 def build_state_payload(conn: sqlite3.Connection) -> Dict:
     now = time.time()
     today = utc_today_key()
@@ -943,7 +1047,15 @@ def build_state_payload(conn: sqlite3.Connection) -> Dict:
             "recent": recent, "freq": freq,
         }
 
-    return {"server_time_ms": int(now * 1000), "uptime_sec": int(now - STARTED_AT), "models": ALL_MODELS, "games": games_out}
+    cross_period, monthly = compute_cross_period_and_monthly(conn)
+    return {
+        "server_time_ms": int(now * 1000),
+        "uptime_sec": int(now - STARTED_AT),
+        "models": ALL_MODELS,
+        "games": games_out,
+        "cross_period": cross_period,
+        "monthly": monthly,
+    }
 
 
 def make_handler(conn_factory):
@@ -980,6 +1092,29 @@ def make_handler(conn_factory):
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json; charset=utf-8")
                     self.send_header("Cache-Control", "no-store")
+                    self._cors()
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                finally:
+                    conn.close()
+                return
+            if path == "/api/export-csv":
+                conn = conn_factory()
+                try:
+                    lines = ["month,game,issue,number,size,color"]
+                    for g in GAMES:
+                        gid = g["id"]
+                        for iss, num, col in conn.execute(
+                            "SELECT issue, number, COALESCE(color,'') FROM draws WHERE game=? ORDER BY length(issue), issue",
+                            (gid,),
+                        ).fetchall():
+                            mk = f"{iss[:4]}-{iss[4:6]}" if (len(iss) >= 6 and iss[:6].isdigit()) else ""
+                            lines.append(f"{mk},{gid},{iss},{num},{get_size(int(num))},{get_color(int(num))}")
+                    body = ("\n".join(lines) + "\n").encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/csv; charset=utf-8")
+                    self.send_header("Content-Disposition", f'attachment; filename="wingo-draws-{utc_today_key()}.csv"')
                     self._cors()
                     self.send_header("Content-Length", str(len(body)))
                     self.end_headers()

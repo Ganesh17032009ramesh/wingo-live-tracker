@@ -347,11 +347,41 @@
         <small id="diagSpan">—</small>
       </div>
       <div class="tip-box" id="diagBox">Loading randomness check…</div>
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;flex-wrap:wrap;gap:6px;">
         <span style="font-size:11px;color:var(--muted);" id="freqSplit">—</span>
-        <a class="btn" id="exportBtn" href="http://127.0.0.1:8787/api/export" target="_blank">↓ Export Backup</a>
+        <div style="display:flex;gap:6px;">
+          <a class="btn" id="csvBtn" href="http://127.0.0.1:8787/api/export-csv" target="_blank">↓ CSV</a>
+          <a class="btn" id="exportBtn" href="http://127.0.0.1:8787/api/export" target="_blank">↓ Backup</a>
+        </div>
       </div>
       <div class="freq" id="freqBox"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-h">
+        <span>Cross-Period Correlation</span>
+        <small>Exact same end time</small>
+      </div>
+      <div style="font-size:10.5px;color:var(--muted);margin-bottom:8px;line-height:1.35;">
+        Checks whether overlapping rounds across <strong>30S / 1M / 3M / 5M</strong> move together (random ≈ <strong>50%</strong>, <code>r ≈ 0</code>, <code>|z| &lt; 1.96</code>).
+      </div>
+      <div class="tw">
+        <table>
+          <thead><tr><th>Pair</th><th>n</th><th>Same B/S</th><th>r (size)</th><th>z</th></tr></thead>
+          <tbody id="crossBody"><tr><td colspan="5" style="text-align:center;color:var(--muted);padding:10px;">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-h">
+        <span>Monthly Breakdown (2-Month / All)</span>
+        <small id="monthCount">—</small>
+      </div>
+      <div style="font-size:10.5px;color:var(--muted);margin-bottom:8px;line-height:1.35;">
+        Note: The public feed only serves the latest 10 draws (no 2-month archive exists online). SQLite keeps <strong>every month</strong> collected here permanently without deletion.
+      </div>
+      <div id="monthlyBox"></div>
     </section>
 
     <section class="card">
@@ -603,6 +633,41 @@
       const bg = d === 0 ? "linear-gradient(180deg,#a855f7,#f43f5e)" : d === 5 ? "linear-gradient(180deg,#a855f7,#10b981)" : (d % 2 ? "#10b981" : "#f43f5e");
       return `<div class="fc"><div class="n">${c}</div><div class="bar" style="height:${h}px;background:${bg};opacity:${c ? 0.92 : 0.2};"></div><div class="d">${d}</div></div>`;
     }).join("");
+
+    // Cross-Period Correlation & Monthly Breakdown
+    const crossList = data.cross_period || [];
+    document.getElementById("crossBody").innerHTML = crossList.length
+      ? crossList.map((c) => `<tr>
+          <td><strong>${c.pair}</strong></td>
+          <td class="mono">${c.n}</td>
+          <td>${c.same_size_pct !== null ? c.same_size_pct + "%" : "—"}</td>
+          <td class="mono">${c.size_r !== null ? (c.size_r >= 0 ? "+" : "") + c.size_r : "—"}</td>
+          <td><span class="chip ${c.z !== null && Math.abs(c.z) >= 1.96 ? "chip-big" : "chip-pend"}">${c.z !== null ? (c.z >= 0 ? "+" : "") + c.z : "—"}</span></td>
+        </tr>`).join("")
+      : `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:10px;">Collecting overlapping rounds…</td></tr>`;
+
+    const months = data.monthly || [];
+    document.getElementById("monthCount").textContent = `${months.length} month(s) stored`;
+    document.getElementById("monthlyBox").innerHTML = months.length
+      ? months.map((mo) => {
+          const rowsHtml = ["WinGo_30S", "WinGo_1M", "WinGo_3M", "WinGo_5M"].map((gid) => {
+            const gs = mo.games[gid] || { label: gid, n: 0, days: 0, big_pct: null, runs_z: null, lag1_corr: null };
+            return `<tr>
+              <td><strong>${gs.label}</strong></td>
+              <td class="mono">${gs.n} (${gs.days}d)</td>
+              <td>${gs.big_pct !== null ? gs.big_pct + "%" : "—"}</td>
+              <td class="mono">${gs.runs_z !== null ? (gs.runs_z >= 0 ? "+" : "") + gs.runs_z : "—"}</td>
+              <td class="mono">${gs.lag1_corr !== null ? (gs.lag1_corr >= 0 ? "+" : "") + gs.lag1_corr : "—"}</td>
+            </tr>`;
+          }).join("");
+          const cSummary = (mo.cross || []).map((x) => `${x.pair}: ${x.same_size_pct}% (n=${x.n})`).join(" · ");
+          return `<div style="margin-bottom:10px;">
+            <div style="font-size:12px;font-weight:800;color:#dbeafe;margin-bottom:4px;">${mo.month}</div>
+            <div class="tw"><table><thead><tr><th>Period</th><th>Draws</th><th>Big %</th><th>Runs z</th><th>Lag-1</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>
+            ${cSummary ? `<div style="font-size:9.8px;color:var(--muted);margin-top:4px;line-height:1.35;">${cSummary}</div>` : ""}
+          </div>`;
+        }).join("")
+      : `<div style="font-size:11px;color:var(--muted);">No monthly data yet.</div>`;
 
     const lb = document.getElementById("ledgerModeBtn");
     if (lb) lb.textContent = showLedger ? "View: My Ledger" : `View: ${mInfo.name}`;

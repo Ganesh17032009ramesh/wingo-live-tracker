@@ -239,6 +239,7 @@
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;flex-wrap:wrap;gap:6px;">
         <span style="font-size:11px;color:var(--muted);" id="freqSplit">—</span>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="btn" id="csvBtn">↓ CSV</button>
           <button type="button" class="btn" id="exportBtn">↓ Backup</button>
           <button type="button" class="btn btn-danger" id="resetPredBtn">↺ Restart Predictions</button>
         </div>
@@ -251,6 +252,22 @@
         </div>
       </div>
       <div class="freq" id="freqBox"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-h"><span>Cross-Period Correlation</span><small>Exact same end time</small></div>
+      <div style="font-size:10.5px;color:var(--muted);margin-bottom:8px;line-height:1.35;">
+        Tests whether overlapping rounds across <strong>30S / 1M / 3M / 5M</strong> correlate (random ≈ <strong>50%</strong>, <code>r ≈ 0</code>, <code>|z| &lt; 1.96</code>).
+      </div>
+      <div class="tw"><table><thead><tr><th>Pair</th><th>n</th><th>Same B/S</th><th>r (size)</th><th>z</th></tr></thead><tbody id="crossBody"></tbody></table></div>
+    </section>
+
+    <section class="card">
+      <div class="card-h"><span>Monthly Breakdown (2-Month / All)</span><small id="monthCount">—</small></div>
+      <div style="font-size:10.5px;color:var(--muted);margin-bottom:8px;line-height:1.35;">
+        Public feed only provides the latest 10 draws (no 2-month online archive exists). This browser stores every month accumulated here (or export CSV/JSON).
+      </div>
+      <div id="monthlyBox"></div>
     </section>
     <section class="card">
       <div class="card-h"><span id="histTitle">Graded History</span><small id="histCount">—</small></div>
@@ -617,6 +634,58 @@
     return { sorted, stats, leaderId: eligible[0] || "meta_bayes", avgPct };
   }
 
+  function issueToEndTs(issue, periodMs) {
+    if (!issue || issue.length < 12 || !/^\d{8}/.test(issue) || !/\d{4}$/.test(issue)) return null;
+    const y = Number(issue.slice(0, 4)), mo = Number(issue.slice(4, 6)) - 1, d = Number(issue.slice(6, 8));
+    return Math.floor(Date.UTC(y, mo, d) / 1000) + Number(issue.slice(-4)) * (periodMs / 1000);
+  }
+  function pearson(xs, ys) {
+    const n = xs.length; if (n < 5) return null;
+    const mx = xs.reduce((a, b) => a + b, 0) / n, my = ys.reduce((a, b) => a + b, 0) / n;
+    let num = 0, dx = 0, dy = 0;
+    for (let i = 0; i < n; i++) { num += (xs[i] - mx) * (ys[i] - my); dx += (xs[i] - mx) ** 2; dy += (ys[i] - my) ** 2; }
+    return (dx > 0 && dy > 0) ? Number((num / Math.sqrt(dx * dy)).toFixed(3)) : 0;
+  }
+  function pairCorr(m1, m2, l1, l2) {
+    const common = Object.keys(m1).filter((k) => m2[k] !== undefined).sort((a, b) => Number(a) - Number(b));
+    const n = common.length;
+    if (!n) return { pair: `${l1} ↔ ${l2}`, n: 0, samePct: null, r: null, z: null };
+    const s1 = common.map((k) => (m1[k] >= 5 ? 1 : 0)), s2 = common.map((k) => (m2[k] >= 5 ? 1 : 0));
+    const same = s1.reduce((a, v, i) => a + (v === s2[i] ? 1 : 0), 0);
+    return {
+      pair: `${l1} ↔ ${l2}`, n,
+      samePct: Number(((same / n) * 100).toFixed(1)),
+      r: pearson(s1, s2),
+      z: n >= 5 ? Number(((same - 0.5 * n) / Math.sqrt(0.25 * n)).toFixed(2)) : null
+    };
+  }
+  function computeCrossAndMonthly() {
+    const tMaps = {}, moRaw = {}, moTs = {};
+    for (const g of GAMES) {
+      const tm = {};
+      for (const r of getSortedDraws(g.id)) {
+        const ts = issueToEndTs(r.i, g.periodMs);
+        if (ts !== null) tm[ts] = r.n;
+        const mk = /^\d{6}/.test(r.i) ? `${r.i.slice(0, 4)}-${r.i.slice(4, 6)}` : `${todayUtc().slice(0, 4)}-${todayUtc().slice(4, 6)}`;
+        ((moRaw[mk] = moRaw[mk] || {})[g.id] = moRaw[mk][g.id] || []).push(r);
+        if (ts !== null) ((moTs[mk] = moTs[mk] || {})[g.id] = moTs[mk][g.id] || {})[ts] = r.n;
+      }
+      tMaps[g.id] = tm;
+    }
+    const cross = [];
+    for (let i = 0; i < GAMES.length; i++) for (let j = i + 1; j < GAMES.length; j++) cross.push(pairCorr(tMaps[GAMES[i].id], tMaps[GAMES[j].id], GAMES[i].label, GAMES[j].label));
+    const monthly = Object.keys(moRaw).sort().reverse().map((mk) => {
+      const games = {};
+      for (const g of GAMES) {
+        const list = (moRaw[mk] && moRaw[mk][g.id]) || [];
+        const dg = computeDiag(list);
+        games[g.id] = { label: g.label, n: dg.n, days: dg.days, bigPct: dg.n ? Number(((dg.big / dg.n) * 100).toFixed(1)) : null, z: dg.z, corr: dg.corr };
+      }
+      return { month: mk, games };
+    });
+    return { cross, monthly };
+  }
+
   function computeDiag(sorted) {
     const n = sorted.length; if (!n) return { n: 0, big: 0, small: 0, days: 0, z: null, corr: null, verdict: "Waiting for draws…" };
     const dates = new Set(); let big = 0; const sz = sorted.map((r) => { dates.add(r.i.slice(0, 8)); const b = r.n >= 5 ? 1 : 0; big += b; return b; });
@@ -780,6 +849,22 @@
     document.getElementById("freqSplit").textContent = diag.n ? `Big ${pctB}% (${diag.big}) · Small ${100 - pctB}% (${diag.small})` : "—";
     document.getElementById("freqBox").innerHTML = freq.map((c, d) => `<div class="fc"><div class="n">${c}</div><div class="bar" style="height:${Math.round((c / maxF) * 44) + (c ? 6 : 2)}px;background:${d === 0 ? "linear-gradient(180deg,#a855f7,#f43f5e)" : d === 5 ? "linear-gradient(180deg,#a855f7,#10b981)" : d % 2 ? "#10b981" : "#f43f5e"};opacity:${c ? 0.92 : 0.2};"></div><div class="d">${d}</div></div>`).join("");
 
+    const cm = computeCrossAndMonthly();
+    document.getElementById("crossBody").innerHTML = cm.cross.map((c) => `<tr>
+      <td><strong>${c.pair}</strong></td>
+      <td class="mono">${c.n}</td>
+      <td>${c.samePct !== null ? c.samePct + "%" : "—"}</td>
+      <td class="mono">${c.r !== null ? (c.r >= 0 ? "+" : "") + c.r : "—"}</td>
+      <td><span class="chip ${c.z !== null && Math.abs(c.z) >= 1.96 ? "chip-big" : "chip-pend"}">${c.z !== null ? (c.z >= 0 ? "+" : "") + c.z : "—"}</span></td>
+    </tr>`).join("");
+    document.getElementById("monthCount").textContent = `${cm.monthly.length} month(s) stored`;
+    document.getElementById("monthlyBox").innerHTML = cm.monthly.length ? cm.monthly.map((mo) =>
+      `<div style="margin-bottom:9px;"><div style="font-size:12px;font-weight:800;color:#dbeafe;margin-bottom:4px;">${mo.month}</div><div class="tw"><table><thead><tr><th>Period</th><th>Draws</th><th>Big %</th><th>Runs z</th><th>Lag-1</th></tr></thead><tbody>${GAMES.map((g) => {
+        const gs = mo.games[g.id];
+        return `<tr><td><strong>${gs.label}</strong></td><td class="mono">${gs.n} (${gs.days}d)</td><td>${gs.bigPct !== null ? gs.bigPct + "%" : "—"}</td><td class="mono">${gs.z !== null ? (gs.z >= 0 ? "+" : "") + gs.z : "—"}</td><td class="mono">${gs.corr !== null ? (gs.corr >= 0 ? "+" : "") + gs.corr : "—"}</td></tr>`;
+      }).join("")}</tbody></table></div></div>`
+    ).join("") : `<div style="font-size:11px;color:var(--muted);">No monthly data yet.</div>`;
+
     const lb = document.getElementById("ledgerModeBtn");
     if (lb) lb.textContent = app.showLedger ? "View: My Ledger" : `View: ${mInfo.name}`;
     document.getElementById("histTitle").textContent = app.showLedger ? `${curGame.title} — My Real Ledger` : `${curGame.title} — ${mInfo.name}`;
@@ -824,6 +909,15 @@
   document.getElementById("confirmYes").addEventListener("click", () => {
     for (const g of GAMES) { app.games[g.id].preds = {}; app.games[g.id].ledger = {}; const s = getSortedDraws(g.id); if (s.length) { const np = addPeriod(s[s.length - 1].i, 1); app.games[g.id].currentPeriod = np; app.games[g.id].preds[np] = generateAll100(s, np); } }
     document.getElementById("confirmBar").classList.remove("open"); saveState(); render(); showToast("All 100 models & ledger restarted from 0!");
+  });
+  document.getElementById("csvBtn").addEventListener("click", () => {
+    const lines = ["month,game,issue,number,size,color"];
+    for (const g of GAMES) for (const r of getSortedDraws(g.id)) {
+      const mk = /^\d{6}/.test(r.i) ? `${r.i.slice(0, 4)}-${r.i.slice(4, 6)}` : "";
+      lines.push(`${mk},${g.id},${r.i},${r.n},${getSize(r.n)},${getColor(r.n)}`);
+    }
+    const blob = new Blob([lines.join("\n") + "\n"], { type: "text/csv" }); const url = URL.createObjectURL(blob);
+    const a = document.createElement("a"); a.href = url; a.download = `wingo-draws-${todayUtc()}.csv`; a.click(); URL.revokeObjectURL(url); showToast("CSV exported");
   });
   document.getElementById("exportBtn").addEventListener("click", () => {
     const blob = new Blob([JSON.stringify(app.games)], { type: "application/json" }); const url = URL.createObjectURL(blob);
