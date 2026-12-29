@@ -298,8 +298,8 @@
     for (const d of [1.05,1.10,1.15,1.20,1.30,1.40]) add(`dec_${String(d).replace(".", "")}`, `Decay ${d}x`, "Momentum", `Decay ${d}^k (last 20)`);
     for (const r of [6,10,14,21]) add(`rsi_${r}`, `RSI-${r}`, "Momentum", `Size RSI(${r}) reversion`);
     add("digit2size", "Digit→Size", "Rules", "Prev digit 0–9 → size");
-    add("digit_mod3", "Digit Mod-3", "Rules", "Digit mod 3 → size");
-    add("sum2_rule", "Sum-2 Rule", "Rules", "Last-2 sum ≥9 → size");
+    add("streak_haz", "Streak Hazard", "Streak", "Empirical P(run continues | len=k)");
+    add("vom_kt", "VOM-KT Mix", "Markov", "Variable-Order Markov (1..5), KT smooth");
     add("sum3_rule", "Sum-3 Rule", "Rules", "Last-3 sum ≥14 → size");
     add("sum4_rule", "Sum-4 Rule", "Rules", "Last-4 sum ≥18 → size");
     add("parity1", "Parity-1", "Rules", "Last Odd/Even → size");
@@ -350,6 +350,7 @@
     const out = {};
     const lastD = digits[ln - 1], lastS = sizes[ln - 1];
 
+    const mkCounts = {};
     for (const o of [1, 2, 3, 4, 5]) {
       let b = 0, s = 0;
       if (ln > o) {
@@ -359,6 +360,7 @@
           if (ok) { if (sizes[i + o]) b++; else s++; }
         }
       }
+      mkCounts[o] = [b, s];
       for (const a of [0.5, 1.5, 3.0]) out[`mk${o}_a${String(a).replace(".", "")}`] = clampP((b + a) / (b + s + 2 * a));
     }
     for (const L of [2, 3, 4, 5, 6]) {
@@ -409,8 +411,19 @@
     }
     const transP = (fn) => { let b = 0, s = 0; for (let i = 0; i < ln - 1; i++) if (fn(i)) { if (sizes[i + 1]) b++; else s++; } return clampP((b + 1.5) / (b + s + 3)); };
     out.digit2size = transP((i) => digits[i] === lastD);
-    out.digit_mod3 = transP((i) => digits[i] % 3 === lastD % 3);
-    out.sum2_rule = ln >= 2 ? transP((i) => i >= 1 && (digits[i] + digits[i - 1] >= 9) === (digits[ln - 1] + digits[ln - 2] >= 9)) : 0.5;
+    if (ln >= 12) {
+      const runs = []; let rl = 1;
+      for (let i = 1; i < ln; i++) { if (sizes[i] === sizes[i - 1]) rl++; else { runs.push(rl); rl = 1; } }
+      let reach = 0, cont = 0; for (const r of runs) { if (r >= rl) reach++; if (r >= rl + 1) cont++; }
+      const pCont = (cont + 1) / (reach + 2);
+      out.streak_haz = clampP(lastS ? pCont : 1 - pCont);
+    } else out.streak_haz = 0.5;
+    let vNum = 0.25, vDen = 0.5;
+    for (const dO of [1, 2, 3, 4, 5]) {
+      const [bo, so] = mkCounts[dO], no = bo + so;
+      if (no > 0) { const wt = Math.pow(0.9, dO) * (no / (no + 4)); vNum += wt * ((bo + 0.5) / (no + 1)); vDen += wt; }
+    }
+    out.vom_kt = clampP(vNum / vDen);
     out.sum3_rule = ln >= 3 ? transP((i) => i >= 2 && (digits[i] + digits[i - 1] + digits[i - 2] >= 14) === (digits[ln - 1] + digits[ln - 2] + digits[ln - 3] >= 14)) : 0.5;
     out.sum4_rule = ln >= 4 ? transP((i) => i >= 3 && (digits[i] + digits[i - 1] + digits[i - 2] + digits[i - 3] >= 18) === (digits[ln - 1] + digits[ln - 2] + digits[ln - 3] + digits[ln - 4] >= 18)) : 0.5;
     const p1 = lastD % 2;

@@ -86,9 +86,9 @@ def build_model_catalog() -> List[Dict]:
         add(f"rsi_{rw}", f"RSI-{rw}", "Momentum", f"Size RSI({rw}) mean-reversion")
 
     # 8. Rules / Digit / Parity / Mirror (10)
-    add("digit2size", "Digit->Size", "Rules", "Previous digit 0-9 -> next Big/Small")
-    add("digit_mod3", "Digit Mod-3", "Rules", "Digit mod 3 -> next Big/Small")
-    add("sum2_rule",  "Sum-2 Rule", "Rules", "Last 2 digit sum threshold transition")
+    add("digit2size", "Digit->Size",  "Rules",  "Previous digit 0-9 -> next Big/Small")
+    add("streak_haz", "Streak Hazard","Streak", "Empirical P(run continues | length=k) from past runs")
+    add("vom_kt",     "VOM-KT Mix",   "Markov", "Variable-Order Markov (1..5) with KT smoothing")
     add("sum3_rule",  "Sum-3 Rule", "Rules", "Last 3 digit sum >= 14 transition")
     add("sum4_rule",  "Sum-4 Rule", "Rules", "Last 4 digit sum >= 18 transition")
     add("parity1",    "Parity-1", "Rules", "Last Odd/Even -> next Big/Small")
@@ -355,21 +355,36 @@ def compute_97_base(digits: List[int], sizes: List[int], ln: int,
         return clamp_p((b + 1.5) / (b + s + 3.0))
 
     out["digit2size"] = trans_prob(lambda i: digits[i] == last_d)
-    lm3 = last_d % 3
-    out["digit_mod3"] = trans_prob(lambda i: digits[i] % 3 == lm3)
 
-    if ln >= 2:
-        ls2 = 1 if (digits[ln - 1] + digits[ln - 2]) >= 9 else 0
-        b = s = 0
-        for i in range(1, ln - 1):
-            if (1 if (digits[i] + digits[i - 1]) >= 9 else 0) == ls2:
-                if sizes[i + 1]:
-                    b += 1
-                else:
-                    s += 1
-        out["sum2_rule"] = clamp_p((b + 1.5) / (b + s + 3.0))
+    # Streak Hazard (empirical run-length continuation probability from past runs)
+    if ln >= 12:
+        runs = []
+        r_len = 1
+        for i in range(1, ln):
+            if sizes[i] == sizes[i - 1]:
+                r_len += 1
+            else:
+                runs.append(r_len)
+                r_len = 1
+        k_cur = r_len
+        reach = sum(1 for r in runs if r >= k_cur)
+        cont = sum(1 for r in runs if r >= k_cur + 1)
+        p_cont = (cont + 1.0) / (reach + 2.0)
+        out["streak_haz"] = clamp_p(p_cont if last_s else (1.0 - p_cont))
     else:
-        out["sum2_rule"] = 0.5
+        out["streak_haz"] = 0.5
+
+    # Variable-Order Markov mixture (orders 1..5, weighted by 0.9^d * n/(n+4), KT smoothed)
+    vom_num = 0.25
+    vom_den = 0.50
+    for d_ord in (1, 2, 3, 4, 5):
+        b_o, s_o = mk_counts[d_ord]
+        n_o = b_o + s_o
+        if n_o > 0:
+            wt = (0.9 ** d_ord) * (n_o / (n_o + 4.0))
+            vom_num += wt * ((b_o + 0.5) / (n_o + 1.0))
+            vom_den += wt
+    out["vom_kt"] = clamp_p(vom_num / vom_den)
 
     if ln >= 3:
         ls3 = 1 if (digits[ln - 1] + digits[ln - 2] + digits[ln - 3]) >= 14 else 0
